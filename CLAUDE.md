@@ -3,7 +3,7 @@
 Shorthand for this subproject is **MSAB** or **msab**.
 
 > Moved out of the monorepo root `CLAUDE.md` so it loads only when working in this directory.
-> `Architecture.md` at the repo root is canonical for layer rules; if the two disagree, it wins.
+> `docs/Architecture.md` is canonical for layer rules; if the two disagree, it wins.
 
 Non-obvious commands and setup (the rest are plain `package.json` scripts):
 
@@ -16,7 +16,7 @@ Health check: `curl http://localhost:3030/health`
 
 ## Key conventions
 
-- **`createHandler()` + Zod schema for every socket event** — never skip validation. See `Architecture.md` for the handler pipeline pattern.
+- **`createHandler()` + Zod schema for every socket event** — never skip validation. See `docs/Architecture.md` for the handler pipeline pattern.
 - GATE functions must be **pure** (no side effects, easily testable).
 - REACT (buffers, activity logging) is always **fire-and-forget** — `.catch(log)`.
 - Handler files stay under ~150 lines; extract stage helpers as private functions at bottom of file before splitting.
