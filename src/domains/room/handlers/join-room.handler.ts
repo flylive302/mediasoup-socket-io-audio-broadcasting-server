@@ -1,9 +1,3 @@
-/**
- * Handler for room:join event.
- *
- * Migrated to createHandler() for consistent validation, error handling,
- * and metrics. Uses GATE → EXECUTE → REACT pipeline separation.
- */
 import {
   createHandler,
   type HandlerResult,
@@ -35,9 +29,9 @@ import type { z } from "zod";
 
 type JoinPayload = z.input<typeof joinRoomSchema>;
 
-// ── GATE ─────────────────────────────────────────────────────
+// GATE
 /**
- * ADR 0017 / room-blocks 03: single Redis `TTL` read on the mirror written
+ * ADR 0017: single Redis `TTL` read on the mirror written
  * by the Laravel block/unblock fanout. Pure w.r.t. the caller (no mutation)
  * — non-blocked joins pay exactly this one extra read; blocked joins are
  * rejected before any cluster/seat work runs, carrying remaining-time
@@ -63,7 +57,7 @@ async function getJoinBlockStatus(
 }
 
 /**
- * keep-watching 20: this instance lost the CAS claim and cascade is off — the
+ * this instance lost the CAS claim and cascade is off — the
  * joiner was routed here mid hand-over (instance refresh). Distinct class so
  * the handler answers `Errors.ROOM_HANDOVER` (client retries once) instead of
  * the generic INTERNAL_ERROR + Sentry exception.
@@ -129,7 +123,7 @@ async function resolveClusterForJoin(
     }
   }
 
-  // B-1: Same-region ownership via Redis CAS.
+  // Same-region ownership via Redis CAS.
   // Without this, two instances in the same region could both fall through to
   // getOrCreateRoom() and end up running independent mediasoup routers for the
   // same room — producers on instance A unreachable to listeners on instance B.
@@ -152,7 +146,7 @@ async function resolveClusterForJoin(
         listenerCount: 0,
       });
       logger.info({ roomId, selfId }, "Origin claimed via Redis CAS");
-      // room-pin-owner-mismatch/01: assert the durable pin so Laravel's
+      // assert the durable pin so Laravel's
       // fallback routing stops sending joiners to a non-owner sibling.
       if (claim.won) {
         context.laravelClient
@@ -201,7 +195,7 @@ async function resolveClusterForJoin(
  * BOTH the participants and snapshot endpoints failing (AbortError on a dead
  * host, or 404 after the room moved). A single transient miss won't trip it.
  *
- * aws-production/38-B: `seats[]` (from the snapshot) is always complete —
+ * `seats[]` (from the snapshot) is always complete —
  * profiles come only from `participants[]`. If the snapshot succeeded but
  * participants failed alone, the origin is clearly reachable (so this is NOT
  * `originUnreachable` and the caller won't retry) — without a retry HERE that
@@ -231,7 +225,7 @@ async function fetchEdgeOriginData(
   return { piped, originParticipants, snapshot, originUnreachable };
 }
 
-// ── EXECUTE ─────────────────────────────────────────────────
+// EXECUTE
 async function processJoin(
   payload: JoinPayload,
   socket: Socket,
@@ -253,7 +247,7 @@ async function processJoin(
 
   let cluster = await resolveClusterForJoin(roomId, context);
 
-  // room-battery-perf/05: seat-count authority. The joiner's payload seatCount
+  // seat-count authority. The joiner's payload seatCount
   // is applied ONLY when it establishes the room (state fresh from creation,
   // source "default"). After that the sole writer is the Laravel room.updated
   // relay — a stale client's join can no longer shrink the room's seat layout.
@@ -280,12 +274,11 @@ async function processJoin(
   // realtime-20 recovery may swap `cluster` (detach stale edge → re-resolve as
   // origin), and the response must carry the FINAL cluster's router caps.
 
-  // Cache room owner if provided
   if (ownerId) {
     setRoomOwner(roomId, String(ownerId));
   }
 
-  // F-31: if this socket is still a member of a DIFFERENT room (room switch
+  // if this socket is still a member of a DIFFERENT room (room switch
   // without an explicit room:leave), tear that prior room down first —
   // otherwise the user stays a ghost member: still in the old Socket.IO room,
   // still holding its seat, its participant count never decremented.
@@ -299,10 +292,9 @@ async function processJoin(
     await performRoomLeave(socket, context, priorRoomId);
   }
 
-  // Update client room index
   clientManager.setClientRoom(socket.id, roomId);
 
-  // realtime-22 (reworked): re-claim a seat RESERVED through the reconnect grace
+  // re-claim a seat RESERVED through the reconnect grace
   // window. If this user's slot still carries a live disconnectedAt marker (set
   // by finalizeLeave on a genuine disconnect), clear it now — the seat then
   // reappears as occupied in this joiner's own snapshot (built below, after the
@@ -330,10 +322,9 @@ async function processJoin(
   // roster entry returns via userJoined and the seat via afterJoin's
   // seat:updated. No client population needs special-casing anymore.
 
-  // BUG-1 FIX: Use fetchSockets() to discover participants across ALL instances
+  // Use fetchSockets() to discover participants across ALL instances
   // sharing the same Redis adapter, not just the local process.
-  // This replaces the old clientManager.getClientsInRoom() which was in-memory only.
-  // realtime-20: via fetchSocketsSafe so a ghost adapter subscriber degrades the
+  // via fetchSocketsSafe so a ghost adapter subscriber degrades the
   // snapshot to local-only instead of throwing and failing the entire join.
   const remoteSockets = await fetchSocketsSafe(io, roomId, logger);
   const participants: {
@@ -354,7 +345,7 @@ async function processJoin(
     vip_level: number;
     date_of_birth: string | null;
     isSpeaker: boolean;
-    /** room-role-badge: optional — cross-region origins on an older release omit it. */
+    /** optional — cross-region origins on an older release omit it. */
     room_role?: RoomRole | null | undefined;
     equipped_badges?: {
       slot_position: number;
@@ -401,13 +392,13 @@ async function processJoin(
   }
 
   // Producer tracking remains local — mediasoup producers only exist on the local instance
-  // P-2 FIX: Build Map for O(1) participant lookup (was O(n²) with .find() in loop)
+  // Build Map for O(1) participant lookup (was O(n²) with .find() in loop)
   const participantMap = new Map(participants.map((p) => [p.id, p]));
   const allLocalClients = clientManager.getClientsInRoom(roomId);
   for (const c of allLocalClients) {
     if (c.socketId === socket.id) continue;
 
-    // BUG-2 FIX: Only verify local sockets (remote ones are validated by fetchSockets)
+    // Only verify local sockets (remote ones are validated by fetchSockets)
     const clientSocket = io.sockets.sockets.get(c.socketId);
     if (!clientSocket?.connected) {
       logger.warn(
@@ -418,31 +409,30 @@ async function processJoin(
       continue;
     }
 
-    // Update isSpeaker for local participants
     const participant = participantMap.get(c.userId);
     if (participant) {
       participant.isSpeaker = c.isSpeaker;
     }
 
-    // dj-talk-over/01: hand new joiners ALL of this client's producers (mic
+    // hand new joiners ALL of this client's producers (mic
     // AND music), each tagged with its `source` — not one per kind.
     for (const [source, producerId] of c.producers) {
       existingProducers.push({ producerId, userId: c.userId, source });
     }
   }
 
-  // B-1 Stage 2d: edges have no local speakers — the producers actually live
+  // edges have no local speakers — the producers actually live
   // on the origin. Fetch the origin's producer list and pipe each one so the
   // joining listener can consume against EDGE-LOCAL producer IDs. Replace
   // (don't merge) because the loop above only sees edge-local clients, none
   // of whom can be speakers without bidirectional piping.
   //
-  // B-1 Stage 2j: also fetch the origin's participants so the edge user's
+  // also fetch the origin's participants so the edge user's
   // join response shows the full room, not just same-region sockets. Without
   // this, cross-region rooms appear empty until other-region users move
   // (relay-driven room:userJoined).
   //
-  // B-1 Stage 2k: snapshot of origin's seat + music state for the same
+  // snapshot of origin's seat + music state for the same
   // reason — Redis is per-region.
   let originSnapshot: Awaited<
     ReturnType<
@@ -488,7 +478,7 @@ async function processJoin(
     if (edge) {
       originSnapshot = edge.snapshot;
 
-      // B-1 Stage 2d: edges have no local speakers — replace existingProducers
+      // edges have no local speakers — replace existingProducers
       // with the producers we just piped from the origin.
       existingProducers.length = 0;
       existingProducers.push(...edge.piped);
@@ -514,7 +504,7 @@ async function processJoin(
     }
   }
 
-  // aws-production/38: reverse-piped producers (speakers connected through
+  // reverse-piped producers (speakers connected through
   // another instance) are registered on this origin's source router but have
   // no local clientManager entry, so the local-client loop above never sees
   // them — an origin-side joiner would miss every cross-instance speaker.
@@ -568,7 +558,6 @@ async function processJoin(
     }
   }
 
-  // Join socket room
   socket.join(roomId);
 
   // Parallel Redis operations (safe — these use different Redis keys)
@@ -591,14 +580,14 @@ async function processJoin(
     .getActive()
     .catch(() => [] as unknown[]);
 
-  // lucky-number/03: live-round snapshot for late joiners / reconnects. Read
+  // live-round snapshot for late joiners / reconnects. Read
   // from Redis so every instance of a cascaded room agrees. Skipped (no read)
   // while the game is off; never throws.
   const luckyNumber = config.LUCKY_NUMBER_ENABLED
     ? await readLuckyNumberSnapshot(context.redis, roomId)
     : null;
 
-  // room-video-player/02: Room Video Snapshot for late joiners. Origin's wins for
+  // Room Video Snapshot for late joiners. Origin's wins for
   // edges (an origin on the previous release omits the field → null). No Redis
   // read at all while the flag is off.
   const videoPlayer = !config.VIDEO_PLAYER_ENABLED
@@ -629,7 +618,7 @@ async function processJoin(
 }
 
 /**
- * room-battery-perf/05: resolve the seat count this join must use.
+ * resolve the seat count this join must use.
  *
  * Rules:
  *  - No room state (degraded/racing create): the payload is the only signal.
@@ -669,7 +658,7 @@ async function resolveAuthoritativeSeatCount(
   return state.seatCount;
 }
 
-// ── REACT ───────────────────────────────────────────────────
+// REACT
 function afterJoin(
   result: Awaited<ReturnType<typeof processJoin>>,
   payload: JoinPayload,
@@ -678,7 +667,7 @@ function afterJoin(
 ) {
   const { roomId } = payload;
 
-  // realtime-02: coalesce the join churn — buffer the latest status; at most one
+  // coalesce the join churn — buffer the latest status; at most one
   // update per Room per window reaches Laravel (was a direct fire-and-forget POST
   // on every join, which flooded the shared internal rate limiter under load).
   if (result.newCount !== null) {
@@ -691,15 +680,14 @@ function afterJoin(
     });
   }
 
-  // room-role-badge: resolve the joiner's rank in the background — the join
+  // resolve the joiner's rank in the background — the join
   // never waits on Laravel; the badge arrives via room:userRole.
   resolveJoinerRoomRole(socket, roomId, context);
 
-  // gift-authority-tick-fanout 11: warm the joiner's ledger key when cold so
+  // warm the joiner's ledger key when cold so
   // the first tap is not judged `cold`. Fire-and-forget; no-op when off.
   void ensureWarm(socket.data.user.id);
 
-  // Broadcast to room (cascade-aware)
   const u = socket.data.user;
   emitToRoom(
     socket,
@@ -761,7 +749,6 @@ function afterJoin(
   );
 }
 
-// ── Exported Handler ────────────────────────────────────────
 export const joinRoomHandler = createHandler(
   "room:join",
   joinRoomSchema,
@@ -791,7 +778,7 @@ export const joinRoomHandler = createHandler(
     try {
       result = await processJoin(payload, socket, context);
     } catch (err) {
-      // keep-watching 20: transient owner hand-over — not an internal error.
+      // transient owner hand-over — not an internal error.
       // A machine-readable code lets the client retry once; the owner's next
       // heartbeat asserts the pin so the retry lands on the right instance.
       if (err instanceof RoomHandoverError) {
@@ -817,15 +804,15 @@ export const joinRoomHandler = createHandler(
       existingProducers: result.existingProducers,
       musicPlayer: result.musicPlayer,
       activeAppSlides: result.activeAppSlides,
-      // lucky-number/01: FE hides the start button when the game is off.
+      // FE hides the start button when the game is off.
       luckyNumberEnabled: config.LUCKY_NUMBER_ENABLED,
-      // lucky-number/03: null unless a round is live right now.
+      // null unless a round is live right now.
       luckyNumber: result.luckyNumber,
-      // room-video-player/02: FE hides every video entry point when false.
+      // FE hides every video entry point when false.
       videoPlayerEnabled: config.VIDEO_PLAYER_ENABLED,
-      // room-video-player/02: null unless a Room Video is live right now.
+      // null unless a Room Video is live right now.
       videoPlayer: result.videoPlayer,
-      // room-video-player/06: this server's clock (epoch ms) at reply time — the
+      // this server's clock (epoch ms) at reply time — the
       // late joiner's first clock-offset sample. The Snapshot's own `serverTs` is
       // the last write (up to a heartbeat old while playing, arbitrary when
       // paused), so it cannot anchor the offset; without this a phone whose clock

@@ -6,9 +6,7 @@
  * `room.member_removed`. MSAB no longer accepts a direct client `room:kick`
  * emit — this module is the ejection machinery that WAS in the retired
  * `kick-user.handler.ts`, now driven by the EventRouter's fanout ingest
- * instead of a socket handler. Behavior is otherwise unchanged: clear any
- * seat the user holds, force their socket(s) out of the Socket.IO room,
- * update participant count/Laravel status, and notify remaining members.
+ * instead of a socket handler.
  */
 import type { Server } from "socket.io";
 import type { Redis } from "ioredis";
@@ -65,7 +63,7 @@ export async function ejectRoomMember(
   } = deps;
   const targetUserIdStr = String(targetUserId);
 
-  // 1. Clear the user's seat if seated (F-41: clear every seat they held).
+  // 1. Clear the user's seat if seated (clear every seat they held).
   const seatResult = await seatRepository.leaveSeat(roomId, targetUserIdStr);
   if (seatResult.success) {
     const cleared = seatResult.clearedSeatIndices ?? [seatResult.seatIndex];
@@ -76,7 +74,7 @@ export async function ejectRoomMember(
       { roomId, targetUserId, clearedSeatIndices: cleared },
       "Ejected user's seat cleared",
     );
-    // lucky-number/03: a vacated Seat can never win — drop the pick (REACT).
+    // a vacated Seat can never win — drop the pick (REACT).
     if (redis) void dropLuckyNumberPick(redis, roomId, targetUserIdStr);
   }
 
@@ -94,7 +92,7 @@ export async function ejectRoomMember(
 
     const localClient = clientManager.getClient(targetSocket.id);
     if (localClient) {
-      // dj-talk-over/02: close EVERY producer (mic + music) this ejected
+      // close EVERY producer (mic + music) this ejected
       // user holds BEFORE clearClientRoom wipes the tracking map — otherwise
       // the underlying mediasoup producers keep flowing to the room after
       // the user has been kicked. No-ops if media deps weren't supplied.
@@ -108,12 +106,12 @@ export async function ejectRoomMember(
     }
   }
 
-  // dj-talk-over/02: a kicked DJ's music must not keep flowing — release the
+  // a kicked DJ's music must not keep flowing — release the
   // room's music mutex + broadcast stop if they held it (no-op otherwise).
   // No-op if redis/cascadeRelay deps weren't supplied.
   if (redis) {
     await releaseMusicPlayerForUser(redis, io, roomId, targetUserId, cascadeRelay ?? null);
-    // room-video-player/03: same for a kicked Controller's Room Video. No
+    // same for a kicked Controller's Room Video. No
     // live-socket guard — every one of their sockets was just forced out.
     if (config.VIDEO_PLAYER_ENABLED) {
       await releaseVideoPlayerForUser(redis, io, roomId, targetUserId, cascadeRelay ?? null);

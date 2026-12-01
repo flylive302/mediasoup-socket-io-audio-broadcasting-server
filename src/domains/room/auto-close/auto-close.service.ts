@@ -1,7 +1,3 @@
-/**
- * Room Auto-Close Service
- * Manages room inactivity detection and automatic room closure
- */
 import type { Redis } from "ioredis";
 import { config } from "@src/config/index.js";
 import { logger } from "@src/infrastructure/logger.js";
@@ -21,8 +17,7 @@ const STATE_KEY_PREFIX = "room:state:";
 const MAX_PRESENCE_CHECKS_PER_SWEEP = 50;
 
 /**
- * aws-production/19 (msab-autoclose-full-keyspace-scan-per-instance): with
- * affinity on, the hot sweep scopes to locally-owned rooms; the fleet-wide
+ * with affinity on, the hot sweep scopes to locally-owned rooms; the fleet-wide
  * SCAN survives only as a rare ORPHAN safety net — every Nth sweep, and only
  * admitting rooms with NO owner claim (a crashed instance's rooms would
  * otherwise never be closed by anyone and stay is_live=true in Laravel
@@ -75,7 +70,7 @@ export class AutoCloseService {
   /**
    * Get all rooms that should be closed.
    *
-   * Two-phase (realtime-01, admission gate reworked in msab-load-stability 09):
+   * Two-phase:
    *  1. CHEAP candidate filter — SCAN room:state:* + one pipelined EXISTS per
    *     room: a candidate is any room whose activity key expired. Candidacy
    *     deliberately does NOT consult the advisory participantCount integer:
@@ -86,7 +81,7 @@ export class AutoCloseService {
    *  2. PRESENCE confirm — only for candidates, query real socket presence
    *     (`PresenceTracker.reconcile`, which also heals the advisory integer
    *     fleet-wide) and run the pure `AutoCloseEvaluator`. A Room is closed
-   *     only when real presence is genuinely zero (fixes Cause B: the
+   *     only when real presence is genuinely zero (the
    *     advisory integer can under-count a still-connected socket) AND has
    *     stayed zero past the grace window.
    */
@@ -123,9 +118,7 @@ export class AutoCloseService {
   }
 
   /**
-   * Phase 1: cheap candidate filter — Rooms whose activity key expired.
-   *
-   * aws-production/19: with affinity on and a local registry wired, the hot
+   * with affinity on and a local registry wired, the hot
    * path is bounded by THIS instance's rooms (no keyspace SCAN); the fleet
    * SCAN runs only as the paced orphan safety net. Affinity off: the original
    * fleet-wide SCAN, unchanged.
@@ -183,7 +176,7 @@ export class AutoCloseService {
 
   private async getFleetScanCandidates(): Promise<string[]> {
     try {
-      // BL-004 FIX: Use SCAN instead of KEYS to avoid blocking Redis
+      // Use SCAN instead of KEYS to avoid blocking Redis
       const roomStateKeys: string[] = [];
       let cursor = "0";
       do {
@@ -214,7 +207,6 @@ export class AutoCloseService {
 
   /**
    * One pipelined EXISTS per room, one round-trip regardless of room count.
-   * A room is a candidate when its activity key has expired.
    */
   private async filterActivityExpired(roomIds: string[]): Promise<string[]> {
     if (roomIds.length === 0) return [];

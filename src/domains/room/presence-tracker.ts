@@ -1,9 +1,9 @@
 /**
- * PresenceTracker — authoritative "who is actually in a Room" (realtime-01).
+ * PresenceTracker — authoritative "who is actually in a Room".
  *
  * Source of truth is real Socket.IO membership (`io.in(room).fetchSockets()`),
  * which the Redis adapter aggregates across every instance in the region. This
- * supersedes the drift-prone `room:state.participantCount` integer (Cause B):
+ * supersedes the drift-prone `room:state.participantCount` integer:
  * the integer is demoted to advisory/telemetry and is periodically reconciled
  * back to this true count.
  *
@@ -12,10 +12,10 @@
  * truly-empty Room.
  *
  * NOTE (scope): `fetchSockets()` is region-local. While the cross-region cascade
- * is still enabled (realtime-00 not yet run), a Room whose only Listeners are in
+ * is still enabled, a Room whose only Listeners are in
  * another region reads as empty here — no worse than the integer, which never
  * counted cross-region either. Cross-region presence aggregation is deliberately
- * deferred to post-cascade-removal (realtime-00/11); the evaluator already takes
+ * deferred to post-cascade-removal; the evaluator already takes
  * presence as an injected input, so the aggregate plugs in later.
  */
 import type { Server } from "socket.io";
@@ -32,7 +32,7 @@ export class PresenceTracker {
     private readonly io: Server,
     private readonly state: RoomStateRepository,
     /**
-     * aws-production/19: injected so tests can flip it; reads the boot config
+     * injected so tests can flip it; reads the boot config
      * lazily by default. Under affinity every member of a Room is on the
      * owning instance, so the local adapter answer is the complete answer.
      */
@@ -41,10 +41,7 @@ export class PresenceTracker {
   ) {}
 
   /**
-   * Real socket presence for a Room.
-   *
-   * aws-production/19 (msab-fetchsockets-quadratic-presence /
-   * msab-heartbeat-fetchsockets-fanout): with affinity ON, answer from LOCAL
+   * with affinity ON, answer from LOCAL
    * adapter state first — no Redis fan-out, no per-subscriber wait — which
    * removes the fleet-wide fetchSockets from the 30s ownership heartbeat and
    * the auto-close confirms. Locality is verified, not assumed: a local answer
@@ -91,7 +88,6 @@ export class PresenceTracker {
     }
   }
 
-  /** Epoch ms when the Room was first observed empty, or null if not currently zero. */
   getZeroSince(roomId: string): number | null {
     return this.zeroSince.get(roomId) ?? null;
   }

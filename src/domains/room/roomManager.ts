@@ -35,15 +35,15 @@ export class RoomManager {
   private cascadeCoordinator: CascadeCoordinator | null = null;
   private cascadeRelay: CascadeRelay | null = null;
   private roomRegistry: RoomRegistry | null = null;
-  // realtime-01: reconciles each owned Room's advisory count + TTL on heartbeat.
+  // reconciles each owned Room's advisory count + TTL on heartbeat.
   private presenceTracker: PresenceTracker | null = null;
-  // realtime-08: evaluates each owned Room's interactive↔broadcast mode on heartbeat.
+  // evaluates each owned Room's interactive↔broadcast mode on heartbeat.
   private roomModeService: RoomModeService | null = null;
-  // realtime-09: tear down a Room's HLS broadcast session when its cluster closes
+  // tear down a Room's HLS broadcast session when its cluster closes
   // locally. Late-bound callback (not the controller) to avoid an import cycle.
   private broadcastOnRoomClosed: ((roomId: string) => void) | null = null;
 
-  // F-34: periodic CAS ownership heartbeat (short TTL is refreshed here so a
+  // periodic CAS ownership heartbeat (short TTL is refreshed here so a
   // live-but-idle origin keeps its claim; a crashed origin's claim expires).
   private ownershipHeartbeat: NodeJS.Timeout | null = null;
   private static readonly OWNERSHIP_HEARTBEAT_MS = 30_000;
@@ -58,17 +58,15 @@ export class RoomManager {
   ) {
     this.stateRepo = new RoomStateRepository(redis);
 
-    // Subscribe to worker death events to clean up orphaned rooms
     this.workerManager.setOnWorkerDied((pid) => this.handleWorkerDeath(pid));
   }
 
-  // Getter for state repo
   get state() {
     return this.stateRepo;
   }
 
   /**
-   * dj-talk-over/02: expose the late-bound cascade relay so callers outside
+   * expose the late-bound cascade relay so callers outside
    * RoomManager (e.g. EventRouter's ejectMemberOnBlock) can broadcast
    * music-stop cascade-aware without RoomManager threading it through every
    * dependent's constructor.
@@ -78,7 +76,6 @@ export class RoomManager {
   }
 
   /**
-   * Late-bind cascade services after bootstrap.
    * Called from server.ts when CASCADE_ENABLED is true.
    */
   setCascadeServices(
@@ -100,8 +97,6 @@ export class RoomManager {
   }
 
   /**
-   * realtime-17: is THIS instance the CAS origin for `roomId`?
-   *
    * Single source of truth for the "only the origin flips mode / runs FFmpeg"
    * rule: the ownership heartbeat gates `roomModeService.evaluate` on this, and
    * the BroadcastPublishController re-checks it before spawning a publisher. When
@@ -114,11 +109,11 @@ export class RoomManager {
   }
 
   /**
-   * realtime-01: late-bind the PresenceTracker so the periodic heartbeat can
+   * late-bind the PresenceTracker so the periodic heartbeat can
    * reconcile each owned Room's advisory participant integer to real socket
    * presence AND refresh its room:state TTL. The reconcile is what fixes both
-   * the long-lived-low-churn TTL-expiry leak (Cause C) and the sticky
-   * under-count drift (Cause B: an owned Room that truly emptied gets its
+   * the long-lived-low-churn TTL-expiry leak and the sticky
+   * under-count drift (an owned Room that truly emptied gets its
    * integer reset to 0, so the auto-close candidate filter can find it).
    */
   setPresenceTracker(tracker: PresenceTracker): void {
@@ -127,7 +122,7 @@ export class RoomManager {
   }
 
   /**
-   * realtime-08: late-bind the RoomModeService so the heartbeat can flip each
+   * late-bind the RoomModeService so the heartbeat can flip each
    * owned Room interactive↔broadcast at the Listener threshold (with hysteresis)
    * using the real presence count it already computed for the reconcile.
    */
@@ -137,7 +132,7 @@ export class RoomManager {
   }
 
   /**
-   * realtime-09: late-bind the broadcast cleanup hook. Called whenever a Room's
+   * late-bind the broadcast cleanup hook. Called whenever a Room's
    * local cluster is torn down (close / cross-region eviction) so its FFmpeg HLS
    * publisher stops with it. Idempotent (no-op when the Room isn't publishing).
    */
@@ -146,7 +141,7 @@ export class RoomManager {
   }
 
   /**
-   * F-34: every ~30s refresh the CAS ownership claim for every room hosted on
+   * every ~30s refresh the CAS ownership claim for every room hosted on
    * this instance. `refreshOwnership` is a no-op (Lua-guarded) for any room
    * this instance no longer owns, so iterating all local rooms is safe.
    */
@@ -158,7 +153,7 @@ export class RoomManager {
       const tracker = this.presenceTracker;
       const selfId = config.INSTANCE_ID;
       for (const roomId of this.rooms.keys()) {
-        // aws-production/23 (incident B1): the refresh result is consumed, not
+        // the refresh result is consumed, not
         // discarded. An expired-but-unclaimed key is atomically reclaimed (the
         // common stall outcome — rivals only claim when a client lands on
         // them); a key a rival now holds forces an explicit step-down. Cascade
@@ -171,7 +166,7 @@ export class RoomManager {
             if (isEdgeRoom) return;
             if (result === "reclaimed") {
               metrics.ownershipTransfers.inc({ kind: "reclaimed" });
-              // room-pin-owner-mismatch/01: a reclaim is a fresh win — make
+              // a reclaim is a fresh win — make
               // the durable pin follow the CAS owner.
               this.laravelClient
                 .assertRoomPin(roomId)
@@ -182,7 +177,7 @@ export class RoomManager {
               this.stepDownAsOrigin(roomId);
               return;
             }
-            // aws-production/38-D: the `:origin` info key (24h TTL) is written
+            // the `:origin` info key (24h TTL) is written
             // only in the join handler's claim branch, which a room living on
             // its owner never re-enters — while this claim refresh runs
             // forever. Without re-registering here, any room alive >24h loses
@@ -203,30 +198,30 @@ export class RoomManager {
           .catch((err) =>
             reactError(err, { roomId }, "Ownership heartbeat refresh failed"),
           );
-        // realtime-01: heal advisory count + refresh room:state TTL for owned
+        // heal advisory count + refresh room:state TTL for owned
         // Rooms (Lua is update-if-exists, so a reconcile racing closeRoom's
         // delete() can never resurrect the key).
         tracker
           ?.reconcile(roomId)
           .then(async (present) => {
-            // realtime-02: the reconcile awaited fetchSockets — closeRoom may have
+            // the reconcile awaited fetchSockets — closeRoom may have
             // finished (rooms.delete + forget) while it was in flight. If the Room
             // is gone, a submit here would re-buffer AFTER forget and flush a stale
             // is_live:true on the next window → phantom-live. Bail if it closed.
             if (!this.rooms.has(roomId)) return;
-            // realtime-08: flip interactive↔broadcast at the Listener threshold
+            // flip interactive↔broadcast at the Listener threshold
             // (with hysteresis) using the presence we just computed, and fold the
             // resulting mode into the SAME coalesced status update so Laravel
             // converges idempotently. Only meaningful while live; a 0-presence
             // Room is about to auto-close. evaluate awaited Redis — re-check the
             // Room still exists before submitting.
-            // realtime-17: only the CAS origin evaluates/flips mode and drives
+            // only the CAS origin evaluates/flips mode and drives
             // the broadcast publisher. Edge instances (which hold the Room via
             // the cascade edge cluster) reach here too, but must NOT flip — that
             // is the split-brain mode-flap. The ownership check is contained:
             // false-on-error keeps the gate on the safe (no-flip) side AND never
             // aborts the unconditional presence/TTL submit below.
-            // platform-security 07: `isOwner` reads the CAS claim from Redis, so
+            // `isOwner` reads the CAS claim from Redis, so
             // this swallow was fully silent — a sustained Redis outage pins every
             // instance to `owns === false`, which quietly stops mode flips AND the
             // expired-seat sweep fleet-wide while every room still looks healthy.
@@ -244,7 +239,7 @@ export class RoomManager {
                     return false;
                   })
                 : false;
-            // realtime-22: on the CAS origin only, release any seat whose reconnect
+            // on the CAS origin only, release any seat whose reconnect
             // grace has expired (a disconnected speaker who never came back).
             // Owned-room gated so exactly one instance sweeps → no duplicate
             // seat:cleared. Fire-and-forget; a swept-empty room that closeRoom
@@ -254,7 +249,7 @@ export class RoomManager {
                 reactError(err, { roomId }, "Seat reservation sweep failed"),
               );
             }
-            // realtime-17b: gate the broadcast flip on an actual speaker. Without
+            // gate the broadcast flip on an actual speaker. Without
             // a resumed audio producer there is no HLS stream to serve, so a
             // promote would only hand listeners a master.m3u8 that 404s forever.
             const speakerCount =
@@ -270,7 +265,7 @@ export class RoomManager {
                   )) ?? undefined)
                 : undefined;
             if (!this.rooms.has(roomId)) return;
-            // realtime-02: also refresh the Laravel-side activity TTL with a
+            // also refresh the Laravel-side activity TTL with a
             // COALESCED keep-alive, so a long-running (>24h) idle broadcast with
             // no join/leave churn stays correctly tracked rather than going
             // stale. Coalesced → at most one status POST per Room per window.
@@ -304,7 +299,7 @@ export class RoomManager {
   }
 
   /**
-   * realtime-22 (reworked): release seat RESERVATIONS whose reconnect grace
+   * release seat RESERVATIONS whose reconnect grace
    * window has expired — the disconnected occupant never re-claimed within
    * SEAT_RETENTION_GRACE_MS. Redis-only: clients already rendered the leave at
    * disconnect time (leave-finalizer always emits seat:cleared/room:userLeft),
@@ -327,7 +322,7 @@ export class RoomManager {
   }
 
   /**
-   * room-seat-caps/02: evict every occupied seat >= newSeatCount after a live
+   * evict every occupied seat >= newSeatCount after a live
    * shrink (room.updated sync). Delegates to seat-shrink-eviction.ts for the
    * atomic clear + producer-close + broadcast/targeted-emit sequence; no-ops
    * if seat persistence isn't wired (mirrors sweepExpiredSeatReservations).
@@ -351,7 +346,7 @@ export class RoomManager {
   }
 
   /**
-   * aws-production/23: explicit demotion after losing the ownership claim to a
+   * explicit demotion after losing the ownership claim to a
    * rival (detected by the heartbeat refresh, ≤~30s after the stall ends).
    * Three effects, all idempotent:
    *  - stop the HLS publisher so two origins never write the same stream
@@ -385,7 +380,7 @@ export class RoomManager {
   }
 
   /**
-   * aws-production/19: the rooms this instance hosts, for owned-scope
+   * the rooms this instance hosts, for owned-scope
    * consumers (auto-close candidate filter) — the local answer that replaces
    * fleet-wide discovery under affinity.
    */
@@ -394,7 +389,7 @@ export class RoomManager {
   }
 
   /**
-   * F-2: keep the Prometheus rooms gauge in lockstep with the rooms map.
+   * keep the Prometheus rooms gauge in lockstep with the rooms map.
    * Called on every add/remove so it can never drift between scrapes.
    */
   private syncRoomGauge(): void {
@@ -402,7 +397,7 @@ export class RoomManager {
   }
 
   /**
-   * observability-audio-quality 02: every live client leg this instance
+   * every live client leg this instance
    * hosts, across every room. The statistics sweep's entry point — it holds
    * no room state of its own, so this is the only walk that sees them all.
    */
@@ -425,20 +420,15 @@ export class RoomManager {
   }
 
   /**
-   * Get or create a room.
-   * If creating, initializes mediasoup router and Redis state.
    * Race condition safe: concurrent calls for same roomId coalesce.
    */
   async getOrCreateRoom(roomId: string): Promise<RoomMediaCluster> {
-    // Check if room already exists
     let cluster = this.rooms.get(roomId);
     if (cluster) return cluster;
 
-    // Check if room creation is already in progress
     let pending = this.creatingRooms.get(roomId);
     if (pending) return pending;
 
-    // Start room creation and track the promise
     pending = this.doCreateRoom(roomId);
     this.creatingRooms.set(roomId, pending);
 
@@ -471,7 +461,7 @@ export class RoomManager {
       cluster.setActiveSpeakerDetector(detector);
     }
 
-    // F-33/F-36: do NOT register the cluster in `this.rooms` until Redis state
+    // do NOT register the cluster in `this.rooms` until Redis state
     // and Laravel are initialized. Registering early means a transient Redis or
     // Laravel failure leaves a permanently cached half-initialized "ghost room"
     // (no Redis state → never auto-closes; getOrCreateRoom fast-path keeps
@@ -479,9 +469,9 @@ export class RoomManager {
     // down and release the CAS claim so the next join re-creates cleanly.
     try {
       // 3. Initialize State (source of truth for auto-close + participant count)
-      // room-battery-perf/05: create-if-absent ONLY. room:state lives in the
+      // create-if-absent ONLY. room:state lives in the
       // per-REGION shared Redis, so a second instance in the region creating
-      // its local cluster for the same room (same-region cascade edge, B-1)
+      // its local cluster for the same room (same-region cascade edge)
       // must never clobber the origin's live state — an unconditional save
       // here reset participantCount/seatCount to defaults and reopened the
       // "default" seat-count claim window for the next joiner.
@@ -491,9 +481,9 @@ export class RoomManager {
           id: roomId,
           status: "ACTIVE",
           participantCount: 0,
-          seatCount: 15, // BL-008: Default; replaced ONLY by the room-establishing first join
-          seatCountSource: "default", // room-battery-perf/05: first join may claim; then locked
-          mode: "interactive", // realtime-08: every Room starts interactive; flips at the Listener threshold
+          seatCount: 15, // Default; replaced ONLY by the room-establishing first join
+          seatCountSource: "default", // first join may claim; then locked
+          mode: "interactive", // every Room starts interactive; flips at the Listener threshold
           createdAt: Date.now(),
           lastActivityAt: Date.now(),
         });
@@ -547,7 +537,7 @@ export class RoomManager {
   /**
    * Handle worker death: close all rooms that have the dead worker
    * in their cluster (source or distribution).
-   * ARCH-002 FIX: Now async so WorkerManager can await cleanup before re-creating.
+   * Now async so WorkerManager can await cleanup before re-creating.
    */
   private async handleWorkerDeath(workerPid: number): Promise<void> {
     const orphanedRooms: string[] = [];
@@ -566,7 +556,6 @@ export class RoomManager {
       "Cleaning up rooms from dead worker",
     );
 
-    // Close all orphaned rooms concurrently and await completion
     const results = await Promise.allSettled(
       orphanedRooms.map((roomId) =>
         this.closeRoom(roomId, "worker_died").catch((err) => {
@@ -592,13 +581,10 @@ export class RoomManager {
     }
   }
 
-  /**
-   * Close a room and cleanup all resources.
-   */
   async closeRoom(roomId: string, reason = "host_left"): Promise<void> {
     const cluster = this.rooms.get(roomId);
     if (!cluster) {
-      // realtime-08 (AC4): no local cluster — either the Room was already closed
+      // no local cluster — either the Room was already closed
       // here (state gone → reap is a no-op) or it's an ORPHAN whose owning
       // instance/region died. The auto-close poller on a surviving same-region
       // peer detects the orphan via shared Redis (presence 0 region-wide, after
@@ -611,10 +597,10 @@ export class RoomManager {
 
     logger.info({ roomId, reason }, "Closing room");
 
-    // realtime-09: stop the HLS broadcast publisher before the cluster (and its
+    // stop the HLS broadcast publisher before the cluster (and its
     // plain transports) go away, so no orphaned FFmpeg keeps encoding.
     this.broadcastOnRoomClosed?.(roomId);
-    // realtime-19: drop the demote-damping streak for the closed room (leak guard).
+    // drop the demote-damping streak for the closed room (leak guard).
     this.roomModeService?.forget(roomId);
 
     // 1. Notify Frontend (local + cross-region)
@@ -631,7 +617,7 @@ export class RoomManager {
     }
 
     // 2. Notify Laravel (fire-and-forget — don't block mediasoup cleanup on Laravel).
-    // realtime-02: flushNow sends the close immediately AND drops any buffered
+    // flushNow sends the close immediately AND drops any buffered
     // participant update for this Room, so a coalesced/heartbeat is_live:true
     // can't land after the close and resurrect a dead Room.
     this.statusCoalescer
@@ -649,14 +635,14 @@ export class RoomManager {
         }),
       );
 
-    // 3. ROOM-ARCH-001 FIX: Parallelize independent cleanup operations
+    // 3. Parallelize independent cleanup operations
     const cleanupOps: Promise<void>[] = [
       cluster.close(),
       this.stateRepo.delete(roomId),
-      // lucky-number/03: disarm a live round's timer + drop its keys (no result
+      // disarm a live round's timer + drop its keys (no result
       // broadcast — the room is gone). Never rejects.
       cancelLuckyNumberRound(this.redis, roomId),
-      // room-video-player/03: drop the Room Video keys (flag-gated). Never rejects.
+      // drop the Room Video keys (flag-gated). Never rejects.
       clearVideoPlayerForRoom(this.redis, roomId),
     ];
     if (this.seatRepository) {
@@ -671,7 +657,7 @@ export class RoomManager {
         ),
       );
     }
-    // B-1: Release CAS ownership claim so another instance can re-claim if a
+    // Release CAS ownership claim so another instance can re-claim if a
     // new room with this id appears later (e.g., user re-opens after closing).
     if (this.roomRegistry) {
       cleanupOps.push(
@@ -684,13 +670,13 @@ export class RoomManager {
     }
     await Promise.all(cleanupOps);
 
-    // SEAT-004 FIX: Clean up owner cache to prevent memory leak
+    // Clean up owner cache to prevent memory leak
     clearRoomOwner(roomId);
-    // realtime-01: drop presence grace bookkeeping so the map can't leak.
+    // drop presence grace bookkeeping so the map can't leak.
     this.presenceTracker?.forget(roomId);
 
     this.rooms.delete(roomId);
-    // realtime-02: the Room is now out of the map (no heartbeat can re-submit);
+    // the Room is now out of the map (no heartbeat can re-submit);
     // drop any status entry a heartbeat buffered mid-cleanup so the next window
     // tick can't flush a stale is_live:true for this closed Room.
     this.statusCoalescer.forget(roomId);
@@ -698,7 +684,7 @@ export class RoomManager {
   }
 
   /**
-   * realtime-08 (AC4): reap the SHARED state of a Room this instance does not
+   * reap the SHARED state of a Room this instance does not
    * host locally. Used when closeRoom is asked to close an orphan whose owning
    * instance/region died — there is no local cluster to tear down, only shared
    * Redis + Laravel state to clean up so the Room ends cleanly.
@@ -717,7 +703,7 @@ export class RoomManager {
     reason: string,
   ): Promise<void> {
     const state = await this.stateRepo.get(roomId);
-    if (!state) return; // already gone — nothing to reap
+    if (!state) return;
 
     logger.warn(
       { roomId, reason },
@@ -761,7 +747,7 @@ export class RoomManager {
     // recovers a dead owner's key on the next re-open.
     const cleanupOps: Promise<void>[] = [
       this.stateRepo.delete(roomId),
-      // room-video-player/03: an orphan's Room Video dies with it. Never rejects.
+      // an orphan's Room Video dies with it. Never rejects.
       clearVideoPlayerForRoom(this.redis, roomId),
     ];
     if (this.seatRepository) {
@@ -774,7 +760,7 @@ export class RoomManager {
     this.statusCoalescer.forget(roomId);
   }
 
-  // ROOM-PERF-002 FIX: Synchronous — Map.get() has no async work
+  // Synchronous — Map.get() has no async work
   getRoom(roomId: string): RoomMediaCluster | undefined {
     return this.rooms.get(roomId);
   }
@@ -797,13 +783,13 @@ export class RoomManager {
     // cluster that is mid-teardown.
     this.rooms.delete(roomId);
     this.presenceTracker?.forget(roomId);
-    // realtime-17: this path deliberately does NOT release the CAS owner key
+    // this path deliberately does NOT release the CAS owner key
     // (it belongs to the real origin), but the cache-only entry for this room
     // must still be dropped so it can't leak across edge churn.
     this.roomRegistry?.forgetOwnerCache(roomId);
-    // realtime-19: drop the demote-damping streak so it can't leak across edge churn.
+    // drop the demote-damping streak so it can't leak across edge churn.
     this.roomModeService?.forget(roomId);
-    // realtime-09: stop any HLS publisher for this local cluster before it closes.
+    // stop any HLS publisher for this local cluster before it closes.
     this.broadcastOnRoomClosed?.(roomId);
     await cluster.close();
     this.syncRoomGauge();

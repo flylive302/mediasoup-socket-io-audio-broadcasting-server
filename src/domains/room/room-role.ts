@@ -1,6 +1,4 @@
 /**
- * Room Role — per-room rank badge (room-role-badge)
- *
  * Seats and the participant list show a rank badge (owner / admin / member;
  * nothing for a plain visitor). The rank is resolved ONCE per join, never per
  * seat change, and carried on the socket so the join snapshot hands every
@@ -116,7 +114,6 @@ export async function retagRoomRoleOnLocalSockets(
 }
 
 /**
- * Map a Laravel membership relay event to the user's new rank in the room.
  * Returns undefined when the event carries no usable rank change.
  */
 export function roleFromMembershipEvent(

@@ -20,7 +20,7 @@ import { config } from "@src/config/index.js";
  * NOTE: Laravel's `RoomUserBlock` cache key template is the same string, but
  * it lives in Laravel's own prefixed cache keyspace and is a completely
  * separate concern. The collision is cosmetic and has already caused one
- * misdiagnosis (msab-join-gates 02) — do not "align" the two.
+ * misdiagnosis — do not "align" the two.
  */
 export const BLOCK_KEY = (roomId: string, userId: number) =>
   `room:${roomId}:blocked:${userId}`;
@@ -40,7 +40,7 @@ export class RoomBlockRepository {
    * user able to rejoin over the socket with no signal anywhere, and the
    * caller (event-router) already routes the rejection to `reactError` →
    * Sentry. This method used to catch internally and resolve, which made that
-   * escalation unreachable dead code (msab-join-gates 02).
+   * escalation unreachable dead code.
    */
   async writeBlock(
     roomId: string,

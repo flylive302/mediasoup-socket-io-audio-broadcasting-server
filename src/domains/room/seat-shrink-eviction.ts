@@ -1,6 +1,4 @@
 /**
- * Seat Eviction (shrink) — room-seat-caps/02
- *
  * When `room.updated` lowers a room's seatCount, plainly evict every occupied
  * seat at index >= the new count: close the displaced user's audio producer
  * (mirrors seat:lock's kick path), broadcast the standard `seat:cleared` to
@@ -71,11 +69,11 @@ export async function evictShrunkSeats(params: EvictShrunkSeatsParams): Promise<
       });
     }
 
-    // dj-talk-over/02: a shrink-evicted DJ's music must not keep flowing —
+    // a shrink-evicted DJ's music must not keep flowing —
     // release the mutex + broadcast stop if they held it (no-op otherwise).
     await releaseMusicPlayerForUser(redis, io, roomId, userId, cascadeRelay);
 
-    // lucky-number/03: an evicted Seat can never win — drop the pick (REACT).
+    // an evicted Seat can never win — drop the pick (REACT).
     void dropLuckyNumberPick(redis, roomId, String(userId));
 
     // Standard room-wide seat-cleared, tagged so the FE's own-seat toast/teardown

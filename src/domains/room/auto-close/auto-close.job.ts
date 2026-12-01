@@ -1,7 +1,3 @@
-/**
- * Room Auto-Close Job
- * Background job that periodically checks for inactive rooms and closes them
- */
 import { logger } from "@src/infrastructure/logger.js";
 import { config } from "@src/config/index.js";
 import type { AutoCloseService } from "./auto-close.service.js";
@@ -20,9 +16,6 @@ export class AutoCloseJob {
     private readonly onRoomClose: RoomCloseCallback,
   ) {}
 
-  /**
-   * Start the background job
-   */
   start(): void {
     if (this.timer) {
       logger.warn("Auto-close job already running");
@@ -40,9 +33,6 @@ export class AutoCloseJob {
     );
   }
 
-  /**
-   * Stop the background job gracefully
-   */
   stop(): void {
     if (this.timer) {
       clearInterval(this.timer);
@@ -51,9 +41,6 @@ export class AutoCloseJob {
     }
   }
 
-  /**
-   * Check for inactive rooms and close them
-   */
   private async checkInactiveRooms(): Promise<void> {
     // Prevent concurrent runs
     if (this.isRunning) {

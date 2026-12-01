@@ -1,5 +1,5 @@
 /**
- * StatusCoalescer — collapse MSAB→Laravel Room status churn (realtime-02).
+ * StatusCoalescer — collapse MSAB→Laravel Room status churn.
  *
  * Every membership change (join / leave / kick) previously fired its own
  * fire-and-forget `updateRoomStatus`. Under churn that (a) flooded the shared
@@ -31,7 +31,6 @@ export class StatusCoalescer {
     private readonly windowMs: number = config.ROOM_STATUS_COALESCE_WINDOW_MS,
   ) {}
 
-  /** Start the trailing-edge flush timer. */
   start(): void {
     if (this.timer) return;
     this.timer = setInterval(() => void this.flushAll(), this.windowMs);
@@ -40,10 +39,6 @@ export class StatusCoalescer {
     this.logger.info({ windowMs: this.windowMs }, "Status coalescer started");
   }
 
-  /**
-   * Buffer the latest status for a Room. At most one update per Room per window
-   * reaches Laravel; a newer submit within the window overwrites the older.
-   */
   submit(roomId: string, status: RoomStatusUpdate): void {
     this.pending.set(roomId, status);
   }
@@ -69,7 +64,6 @@ export class StatusCoalescer {
     this.pending.delete(roomId);
   }
 
-  /** Flush every buffered Room (trailing-edge timer tick). */
   private async flushAll(): Promise<void> {
     if (this.pending.size === 0) return;
     const batch = [...this.pending.entries()];

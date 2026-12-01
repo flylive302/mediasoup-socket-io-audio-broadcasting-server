@@ -4,7 +4,7 @@
  * Tracks which instance is the origin for each room (CAS ownership) so
  * single-instance-per-room routing is safe across restarts.
  *
- * F-32: the cross-edge load-balancing surface (registerEdge /
+ * the cross-edge load-balancing surface (registerEdge /
  * updateListenerCount / getTotalListeners / findBestInstance) was dead code —
  * never called by any live path, writing garbage `listenerCount` data. It has
  * been removed. Cascade multi-edge routing is a deferred, scale-gated project;
@@ -29,7 +29,7 @@ const KEY_PREFIX = "cascade:room:";
 const TTL_SECONDS = 86_400; // 24 hours — origin info key (matches RoomStateRepository)
 
 /**
- * F-34: the ownership CAS key uses a SHORT TTL refreshed by a heartbeat. A 24h
+ * the ownership CAS key uses a SHORT TTL refreshed by a heartbeat. A 24h
  * TTL meant an origin SIGKILL/OOM made every room it hosted un-claimable for
  * 24 hours. With a 90s TTL + ~30s heartbeat (RoomManager.startOwnershipHeartbeat),
  * a crashed origin's rooms self-recover within ~90s.
@@ -37,7 +37,7 @@ const TTL_SECONDS = 86_400; // 24 hours — origin info key (matches RoomStateRe
 const OWNER_TTL_SECONDS = 90;
 
 /**
- * realtime-17: short in-memory cache for `isOwner` reads. One heartbeat tick
+ * short in-memory cache for `isOwner` reads. One heartbeat tick
  * can fan out into several ownership checks (the heartbeat gate itself, then the
  * BroadcastPublishController belt-and-suspenders re-check at spawn). A few-second
  * cache collapses those into one Redis GET while staying far shorter than the
@@ -47,7 +47,7 @@ const OWNER_TTL_SECONDS = 90;
 const OWNER_CACHE_MS = 5_000;
 
 /**
- * aws-production/23: what a refresh actually did, so the holder can react.
+ * what a refresh actually did, so the holder can react.
  *   "held"      — claim still ours; TTL extended.
  *   "reclaimed" — key had expired with NO rival claim; atomically re-taken.
  *   "lost"      — someone else holds the claim (or it expired and reclaim was
@@ -56,14 +56,13 @@ const OWNER_CACHE_MS = 5_000;
 export type RefreshResult = "held" | "reclaimed" | "lost";
 
 export interface ClaimResult {
-  /** True if this instance won the claim and should become origin. */
   won: boolean;
   /** The instanceId currently holding ownership (self if won, otherwise existing owner). */
   owner: string;
 }
 
 export class RoomRegistry {
-  /** realtime-17: roomId → cached owner read (see OWNER_CACHE_MS). */
+  /** roomId → cached owner read (see OWNER_CACHE_MS). */
   private readonly ownerCache = new Map<
     string,
     { owner: string | null; expiresAt: number }
@@ -74,11 +73,7 @@ export class RoomRegistry {
     private readonly logger: Logger,
   ) {}
 
-  // ─── Origin Ownership (CAS) ────────────────────────────────────
-
   /**
-   * Atomically claim origin ownership of a room, or return the current owner.
-   *
    * SETNX-based: only one instance ever wins for a given roomId. The TTL
    * acts as orphan recovery — if the owning instance dies without releasing,
    * another instance can claim after expiry.
@@ -128,8 +123,6 @@ export class RoomRegistry {
   }
 
   /**
-   * realtime-17: is `instanceId` the current CAS owner (origin) of this room?
-   *
    * Backed by a short cache (OWNER_CACHE_MS) so the multiple ownership checks a
    * single heartbeat tick triggers (the mode-eval gate + the broadcast spawn
    * re-check) collapse to one Redis GET. The result is conservative-by-design:
@@ -148,11 +141,11 @@ export class RoomRegistry {
   }
 
   /**
-   * F-34: refresh the short-TTL ownership claim. Called both on room activity
+   * refresh the short-TTL ownership claim. Called both on room activity
    * (join) and by RoomManager's periodic heartbeat so an idle but live origin
    * keeps its claim, while a crashed origin's claim expires in ≤OWNER_TTL_SECONDS.
    *
-   * aws-production/23 (incident B1): the old Lua was a pure no-op once the key
+   * the old Lua was a pure no-op once the key
    * expired — an owner that ever missed 90s (GC pause, Redis blip, CPU
    * saturation) never re-established its claim, kept its local cluster, and
    * silently stopped being origin. With `allowReclaim`, an expired-but-unclaimed
@@ -202,12 +195,10 @@ export class RoomRegistry {
     return result === 1 ? "held" : "lost";
   }
 
-  // ─── Origin Info ────────────────────────────────────────────────
-
   /**
    * Register this instance as origin for a room (call AFTER cluster is initialized).
    *
-   * F-32: previously a blind SETEX that reset `listenerCount` to whatever the
+   * previously a blind SETEX that reset `listenerCount` to whatever the
    * caller passed (always 0) on EVERY join, clobbering any prior value. Now it
    * preserves an existing `listenerCount` if the origin key already exists.
    * Non-atomic read-merge is acceptable: with the cross-edge LB layer removed
@@ -238,42 +229,31 @@ export class RoomRegistry {
     );
   }
 
-  /** Get origin info for a room */
   async getOrigin(roomId: string): Promise<InstanceInfo | null> {
     const key = `${KEY_PREFIX}${roomId}:origin`;
     const data = await this.redis.get(key);
     return data ? (JSON.parse(data) as InstanceInfo) : null;
   }
 
-  // ─── Edges ──────────────────────────────────────────────────────
-  // F-32: registerEdge removed (dead code — edges hash was never written by
+  // registerEdge removed (dead code — edges hash was never written by
   // any live path). getEdges/removeEdge retained only for the cascade
   // edge-deregistration endpoint; they operate on a never-populated hash while
   // cascade is disabled. See CASCADE.md.
 
-  /** Remove an edge instance */
   async removeEdge(roomId: string, instanceId: string): Promise<void> {
     const key = `${KEY_PREFIX}${roomId}:edges`;
     await this.redis.hdel(key, instanceId);
     this.logger.debug({ roomId, instanceId }, "RoomRegistry: edge removed");
   }
 
-  /** Get all edges for a room */
   async getEdges(roomId: string): Promise<InstanceInfo[]> {
     const key = `${KEY_PREFIX}${roomId}:edges`;
     const hash = await this.redis.hgetall(key);
     return Object.values(hash).map((v) => JSON.parse(v) as InstanceInfo);
   }
 
-  // ─── Listener Counts / cross-edge LB ───────────────────────────
-  // F-32: updateListenerCount, getTotalListeners, findBestInstance removed.
-  // They were the cross-edge load-balancing surface — entirely dead code (zero
-  // callers), and `registerOrigin` reset their backing `listenerCount` to 0 on
-  // every join so the data was garbage anyway. Cascade multi-edge LB is a
-  // deferred scale-gated project; rebuild from scratch if revived (CASCADE.md).
-
   /**
-   * realtime-17: drop only the cached ownership read for a room — no CAS DEL.
+   * drop only the cached ownership read for a room — no CAS DEL.
    * For the `evictLocalRoom` ghost/edge-drop path, which intentionally does NOT
    * release the CAS owner key (that belongs to the real origin) but must still
    * not leak a stale cache entry for a room this instance no longer holds.
@@ -282,15 +262,13 @@ export class RoomRegistry {
     this.ownerCache.delete(roomId);
   }
 
-  // ─── Cleanup ────────────────────────────────────────────────────
-
   /** Remove all registry data for a room (origin info, edges, AND ownership claim). */
   async cleanup(roomId: string): Promise<void> {
     const ownerKey = `${KEY_PREFIX}${roomId}:owner`;
     const originKey = `${KEY_PREFIX}${roomId}:origin`;
     const edgesKey = `${KEY_PREFIX}${roomId}:edges`;
     await this.redis.del(ownerKey, originKey, edgesKey);
-    // realtime-17: drop the cached ownership read so a re-opened room with the
+    // drop the cached ownership read so a re-opened room with the
     // same id can't transiently read this instance as owner from a stale entry.
     this.ownerCache.delete(roomId);
     this.logger.debug({ roomId }, "RoomRegistry: room cleaned up");

@@ -1,9 +1,9 @@
 /**
- * LeaveFinalizer — the ONE symmetric room-leave teardown (realtime-01).
+ * LeaveFinalizer — the ONE symmetric room-leave teardown.
  *
  * Used by BOTH the explicit `room:leave` path (via `performRoomLeave`) and the
  * `disconnect` path, so the backend is updated identically on every leave route
- * (fixes Cause A / H3: disconnect — the dominant mobile leave — previously never
+ * (disconnect — the dominant mobile leave — previously never
  * told Laravel `is_live`/`participant_count`, leaving phantom-live Rooms).
  *
  * Presence-authoritative: the new participant count comes from real socket
@@ -44,7 +44,6 @@ function hasOtherLiveSocketInRoom(
 }
 
 /**
- * Tear down one client's membership of `roomId` and update the backend.
  * Returns the post-leave presence count, or null if the count could not be read.
  */
 export async function finalizeLeave(
@@ -80,7 +79,7 @@ export async function finalizeLeave(
     }
   }
 
-  // Stale-socket disconnect (room-47 incident, 2026-08-28): a phone that loses
+  // Stale-socket disconnect: a phone that loses
   // its connection silently opens a NEW socket and re-joins at once; the OLD
   // socket only dies ~60 s later by ping timeout. Running the full leave for
   // that stale socket marked the seat `disconnectedAt` (swept 120 s later —
@@ -99,7 +98,7 @@ export async function finalizeLeave(
     return null;
   }
 
-  // realtime-22 (reworked, seat-desync-self-heal): on a genuine socket death
+  // on a genuine socket death
   // (viaDisconnect) a seated user's slot is RESERVED in Redis for the reconnect
   // grace window — nobody else can take it, and a rejoin within grace re-seats
   // them — but to every client this is a normal, fully visible leave. No event
@@ -118,7 +117,7 @@ export async function finalizeLeave(
     : [];
   const reserved = reservedIndices.length > 0;
 
-  // EXECUTE — seat + client/user room teardown + activity (symmetric on both paths).
+  // EXECUTE
   // A reserved seat keeps its Redis entry (marked disconnectedAt) so seat:take
   // rejects others during grace; a non-reserved leave releases it outright.
   const seatResult = reserved
@@ -133,7 +132,7 @@ export async function finalizeLeave(
   // REACT — emit BEFORE socket.leave so members still receive these. Always
   // emitted: clients render the leave immediately whether or not the seat is
   // silently reserved server-side.
-  // F-41: leaveSeat clears EVERY seat the user held; clear them all on clients.
+  // leaveSeat clears EVERY seat the user held; clear them all on clients.
   const clearedIndices = reserved
     ? reservedIndices
     : seatResult.success
@@ -150,7 +149,7 @@ export async function finalizeLeave(
   }
   emitToRoom(socket, roomId, "room:userLeft", { userId }, cascadeRelay);
 
-  // lucky-number/03: whether the seat was released or merely reserved, the
+  // whether the seat was released or merely reserved, the
   // leaver is off their Seat for the rest of the round — drop the pick. A
   // reconnect inside grace gets the snapshot and may pick again.
   if (clearedIndices.length > 0) {
@@ -163,11 +162,11 @@ export async function finalizeLeave(
 
   // Presence-authoritative count (leaver now excluded), and heal the advisory
   // integer to it. THIS is the symmetric backend update both paths share.
-  // realtime-02: coalesced — at most one status update per Room per window, so a
+  // coalesced — at most one status update per Room per window, so a
   // leave storm (e.g. mass disconnect) can no longer 429-flood Laravel. A truly
   // empty Room's is_live:false rides the same window; the actual Room teardown is
   // driven by AutoCloseEvaluator/closeRoom (which flushes immediately), not here.
-  // msab-crash-drain 02: `reconcile` fans out over the Redis adapter and REJECTS
+  // `reconcile` fans out over the Redis adapter and REJECTS
   // after `requestsTimeout` whenever a fleet peer is absent (mid-roll, crashed).
   // That rejection must not abort the leave — the teardown above is already
   // done-issues, and the disconnect path's caller-side cleanup (unregisterSocket,
@@ -177,7 +176,7 @@ export async function finalizeLeave(
   try {
     newCount = await presenceTracker.reconcile(roomId);
   } catch (err) {
-    // platform-security 07: this is the symmetric leave path for BOTH explicit
+    // this is the symmetric leave path for BOTH explicit
     // leave and disconnect. When it fails the status submit is skipped entirely,
     // so Laravel keeps the old is_live/participant_count until the ~30s
     // ownership heartbeat re-reconciles — and if that is failing too (same
@@ -211,7 +210,7 @@ export async function finalizeLeave(
       viaDisconnect: options.viaDisconnect,
       newCount,
       seatCleared: seatResult.success || reserved,
-      // realtime-22 (reworked): seat reserved in Redis for the grace window
+      // seat reserved in Redis for the grace window
       // (clients already saw it cleared; only seat:take is blocked).
       seatReserved: reserved,
       reservedSeatIndices: reserved ? reservedIndices : undefined,

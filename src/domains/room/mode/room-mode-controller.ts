@@ -1,12 +1,9 @@
 /**
- * RoomModeController — the pure decision core for the interactive↔broadcast flip
- * (realtime-08).
+ * RoomModeController — the pure decision core for the interactive↔broadcast flip.
  *
  * No IO, no Redis, no sockets: feed it the current mode + Listener count and the
  * two thresholds, it returns the new mode, whether it changed, and the
- * promotion/demotion bookkeeping. Fully table-testable in isolation.
- *
- * ## Hysteresis (no flapping)
+ * promotion/demotion bookkeeping.
  *
  * A single threshold would flap a Room sitting on the boundary as Listeners
  * trickle in and out. Two thresholds with a gap between them fix this:
@@ -30,7 +27,7 @@ export interface ModeDecisionInput {
    * The Room's threshold input: total region-wide occupants (`present`), used as
    * the proxy for the passive-listener audience.
    *
-   * realtime-19 (semantics, made deliberate): this is intentionally TOTAL present,
+   * this is intentionally TOTAL present,
    * NOT `present - speakers`. Speakers are capped at the seat count (default-max 20)
    * and the flip band is 1000–1500, so the speaker term is ≤~1.3% — inside the
    * hysteresis band and numerically immaterial. Subtracting them would (a) shift the
@@ -41,7 +38,7 @@ export interface ModeDecisionInput {
    */
   listenerCount: number;
   /**
-   * realtime-17b: count of speakers actually emitting audio RTP right now
+   * count of speakers actually emitting audio RTP right now
    * (resumed audio producers). Broadcast requires ≥1 to ENTER: promoting with no
    * speaker produces no HLS stream, so clients would 404 on master.m3u8 forever.
    * It does NOT force a demote once in broadcast (see demote logic) — that would
@@ -58,26 +55,17 @@ export interface ModeDecisionInput {
 export type ModeTransition = "promote" | "demote" | null;
 
 export interface ModeDecision {
-  /** The mode the Room should be in after this evaluation. */
   mode: RoomMode;
-  /** True iff `mode` differs from `currentMode`. */
   changed: boolean;
-  /**
-   * Promotion/demotion bookkeeping:
-   *  - `promote` — interactive → broadcast (crossed up)
-   *  - `demote`  — broadcast → interactive (crossed down)
-   *  - `null`    — mode held (inside the hysteresis band, or already settled)
-   */
   transition: ModeTransition;
 }
 
 export class RoomModeController {
-  /** Pure: decide the Room's mode from its current mode + Listener count. */
   decide(input: ModeDecisionInput): ModeDecision {
     const { currentMode, listenerCount, speakerCount, upThreshold, downThreshold } =
       input;
 
-    // realtime-17b: never promote without a speaker — a broadcast with no audio
+    // never promote without a speaker — a broadcast with no audio
     // source has no HLS stream, so listeners would 404 on master.m3u8 forever.
     if (
       currentMode === "interactive" &&

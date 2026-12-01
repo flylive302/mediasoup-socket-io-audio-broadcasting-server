@@ -10,7 +10,7 @@ export class RoomStateRepository {
 
   /**
    * Register the Lua script once via defineCommand for EVALSHA caching.
-   * ROOM-PERF-001 FIX: Eliminates script recompilation on every call.
+   * Eliminates script recompilation on every call.
    */
   private ensureCommand(): void {
     if (this.commandDefined) return;
@@ -27,7 +27,7 @@ export class RoomStateRepository {
         return state.participantCount
       `,
     });
-    // realtime-01: reconcile participantCount to the authoritative socket-presence
+    // reconcile participantCount to the authoritative socket-presence
     // count AND refresh the TTL. Update-if-exists only (returns nil if the key is
     // gone) so a heartbeat/leave reconcile that races closeRoom's delete() can
     // NEVER resurrect a zombie room:state key (see delete()'s B-3 note).
@@ -42,7 +42,7 @@ export class RoomStateRepository {
         return state.participantCount
       `,
     });
-    // realtime-08: set the Room's interactive↔broadcast mode. Update-if-exists
+    // set the Room's interactive↔broadcast mode. Update-if-exists
     // only (returns nil for a missing key) — same zombie-safety contract as
     // reconcileParticipants: a mode write racing closeRoom can never recreate a
     // closed Room's state key. Refreshes the 24h TTL so the write isn't a no-op
@@ -73,7 +73,7 @@ export class RoomStateRepository {
       return null;
     }
     const state = JSON.parse(data) as RoomState;
-    // realtime-08: legacy state keys written before `mode` existed default to
+    // legacy state keys written before `mode` existed default to
     // interactive so the controller has a defined starting point.
     state.mode ??= "interactive";
     return state;
@@ -113,7 +113,7 @@ export class RoomStateRepository {
   }
 
   /**
-   * realtime-01: set participantCount to an authoritative absolute value (the
+   * set participantCount to an authoritative absolute value (the
    * real socket-presence count) and refresh the 24h TTL — used by the presence
    * reconcile path. Returns the new count, or null if the room:state key no
    * longer exists (never re-creates it — see the Lua note in ensureCommand).
@@ -136,7 +136,7 @@ export class RoomStateRepository {
   }
 
   /**
-   * realtime-08: persist the Room's interactive↔broadcast mode. Update-if-exists
+   * persist the Room's interactive↔broadcast mode. Update-if-exists
    * only — returns the stored mode, or null if the room:state key no longer
    * exists (never re-creates it).
    */
