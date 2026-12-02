@@ -16,7 +16,7 @@ const handleChatMessage = createHandler(
   async (payload, socket, context) => {
     const userId = socket.data.user.id;
 
-    // CF-001: Verify sender belongs to this room (O(1) Set lookup, zero Redis cost)
+    // Verify sender belongs to this room (O(1) Set lookup, zero Redis cost)
     if (!socket.rooms.has(payload.roomId)) {
       return { success: false, error: Errors.NOT_IN_ROOM };
     }
@@ -63,7 +63,7 @@ const handleChatMessage = createHandler(
     // Emit to everyone in room INCLUDING sender (simplifies frontend state sync)
     broadcastToRoom(socket.nsp, payload.roomId, "chat:message", message, context.cascadeRelay);
 
-    // BL-001 FIX: Record room activity to prevent auto-close during active chat
+    // Record room activity to prevent auto-close during active chat
     context.autoCloseService.recordActivity(payload.roomId).catch((err) => {
       reactError(err, { roomId: payload.roomId }, "recordActivity failed", { level: "debug" });
     });

@@ -1,11 +1,8 @@
 /**
- * BroadcastPublishController — wires the tested HLS pipeline into the live
- * system (realtime-09 EXECUTE/REACT orchestration).
- *
  * One broadcast session per Room: a `SpeakerMixer` (mediasoup RTP egress) + an
  * `HlsPublisher` (FFmpeg → R2). The controller is driven by two signals:
  *
- *  1. **Mode transition** (realtime-08): `promote` → start a session; `demote` →
+ *  1. **Mode transition**: `promote` → start a session; `demote` →
  *     stop it. Hooked from `RoomModeService` after it persists+broadcasts the flip.
  *  2. **Speaker change**: a producer added / removed / paused (seat take/leave,
  *     moderator force-mute). Re-syncs the mix; FFmpeg restarts (debounced) only
@@ -22,7 +19,7 @@
  *    moment to bind the SDP ports, so initial RTP isn't fired into closed ports.
  *
  * Entirely gated by `BROADCAST_HLS_ENABLED`: when off, every method is a no-op
- * and the mode flip remains realtime-08 telemetry only.
+ * and the mode flip remains telemetry only.
  *
  * The controller does **not** report a playback URL — it is deterministic
  * (`<base>/<roomId>/master.m3u8`) and gated by the Room's `mode`, so the Laravel
@@ -60,7 +57,7 @@ export interface BroadcastControllerDeps {
   /** ms to wait after spawning FFmpeg before resuming consumers (port-bind grace). */
   startupGraceMs: number;
   /**
-   * realtime-17: is this instance the CAS origin for the room? The heartbeat
+   * is this instance the CAS origin for the room? The heartbeat
    * already gates the mode flip on ownership; this is the belt-and-suspenders
    * re-check so a stale `promote` enqueued just before an ownership change can
    * never spawn FFmpeg on a non-origin instance (where the speakers' RTP isn't).
@@ -109,19 +106,16 @@ export class BroadcastPublishController {
     this.enqueue(roomId, () => this.reconcile(roomId));
   }
 
-  /** Room closed — tear down any session. */
   onRoomClosed(roomId: string): void {
     if (!this.deps.enabled || !this.sessions.has(roomId)) return;
     this.enqueue(roomId, () => this.stopRoom(roomId));
   }
 
-  // ─────────────────────────────────────────────────────────────────
   // EXECUTE
-  // ─────────────────────────────────────────────────────────────────
 
   private async startBroadcast(roomId: string): Promise<void> {
     if (this.sessions.has(roomId)) return;
-    // realtime-17: never spawn a publisher on a non-origin instance — the SDP
+    // never spawn a publisher on a non-origin instance — the SDP
     // ports would receive no RTP (`Connection timed out`). The heartbeat gate
     // makes this rare, but a promote enqueued just before an ownership change
     // would otherwise slip through.
@@ -195,10 +189,6 @@ export class BroadcastPublishController {
     session.mixer.close();
     await session.publisher.stop();
   }
-
-  // ─────────────────────────────────────────────────────────────────
-  // Helpers
-  // ─────────────────────────────────────────────────────────────────
 
   /** Resumed audio producers only — paused producers send no RTP (would freeze amix). */
   private resumedAudioProducerIds(cluster: ClusterView): string[] {

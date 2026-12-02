@@ -14,7 +14,7 @@
  *  - `amix=inputs=N:normalize=0` — `normalize=0` is mandatory: the default divides
  *    every input's gain by N, so one talker among 15 silent seats would play at
  *    1/15 volume. With normalize off each speaker keeps unity gain.
- *  - Silence tolerance (cost-and-speed-tuning/02): every input passes through
+ *  - Silence tolerance: every input passes through
  *    `aresample=async=1:first_pts=0` before `amix`, so DTX gaps are filled with
  *    silence. Verified on FFmpeg 7.0.2 and the prod image's apt 5.1.9
  *    (docs/issues/cost-and-speed-tuning/assets-02-dtx-repro/): DTX-like sparse RTP
@@ -51,7 +51,7 @@ export interface HlsOutputConfig {
   /** First media-segment index for this (re)start — preserves numbering across restarts. */
   startNumber: number;
   /**
-   * realtime-19: per-session nonce baked into the init + segment file names so a NEW
+   * per-session nonce baked into the init + segment file names so a NEW
    * broadcast session's objects never collide with the PREVIOUS session's immutable
    * (60s CDN-cached) objects at the same deterministic R2 key — the "stale recorded
    * clip" a late joiner would otherwise replay after a demote→promote. Minted ONCE
@@ -72,7 +72,7 @@ export const HLS_FILES = {
 } as const;
 
 /**
- * Per-session init-segment name (realtime-19). The manifests keep their stable
+ * Per-session init-segment name. The manifests keep their stable
  * `media`/`master` names — only the immutable children carry the nonce — so the
  * playback URL is unchanged while a stale cached child can never be referenced by
  * the fresh manifest. Empty nonce → legacy `init.mp4`.
@@ -81,7 +81,7 @@ export function hlsInitName(nonce: string): string {
   return nonce ? `init-${nonce}.mp4` : HLS_FILES.init;
 }
 
-/** Per-session ffmpeg segment template (realtime-19). Empty nonce → legacy template. */
+/** Per-session ffmpeg segment template. Empty nonce → legacy template. */
 export function hlsSegmentTemplate(nonce: string): string {
   return nonce ? `seg-${nonce}-%05d.m4s` : HLS_FILES.segmentTemplate;
 }
@@ -239,7 +239,7 @@ export function parsePlaylistRefs(m3u8: string): string[] {
 
 /**
  * Highest segment index among file names, or -1 if none. Matches both the legacy
- * bare `seg-NNNNN.m4s` and the realtime-19 nonce'd `seg-<nonce>-NNNNN.m4s` — the
+ * bare `seg-NNNNN.m4s` and the nonce'd `seg-<nonce>-NNNNN.m4s` — the
  * nonce group is optional so this keeps computing `startNumber` continuity across a
  * restart once names are nonce'd (a hard-coded bare regex would silently return -1 →
  * reset numbering to 0 each restart → break the EXT-X-DISCONTINUITY catch-up).

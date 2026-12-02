@@ -1,9 +1,7 @@
 /**
- * broadcast domain — LL-HLS broadcast publish tier (realtime-09).
- *
  * `createBroadcastController` wires the production pipeline (R2 uploader +
  * per-Room SpeakerMixer + HlsPublisher) from config. When BROADCAST_HLS_ENABLED
- * is off it returns a fully no-op controller (the mode flip stays realtime-08
+ * is off it returns a fully no-op controller (the mode flip stays
  * telemetry), so callers never branch on the flag.
  */
 import { join } from "node:path";
@@ -30,8 +28,8 @@ export function createBroadcastController(
   roomManager: RoomManager,
 ): BroadcastPublishController {
   // Instance-scoped: one pool shared by every Room's mixer on this process,
-  // so two concurrent broadcast Rooms never race for the same local UDP port
-  // (aws-app-affinity-10). `createBroadcastController` runs once at startup.
+  // so two concurrent broadcast Rooms never race for the same local UDP port.
+  // `createBroadcastController` runs once at startup.
   const mixerPortRegistry = new MixerPortRegistry();
 
   if (!config.BROADCAST_HLS_ENABLED) {
@@ -64,7 +62,7 @@ export function createBroadcastController(
   return new BroadcastPublishController({
     enabled: true,
     startupGraceMs: STARTUP_GRACE_MS,
-    // realtime-17: route the origin check through RoomManager, which holds the
+    // route the origin check through RoomManager, which holds the
     // late-bound RoomRegistry (wired in server.ts after this controller is built).
     isOwner: (roomId) => roomManager.isOwner(roomId),
     getCluster: (roomId): ClusterView | undefined => {

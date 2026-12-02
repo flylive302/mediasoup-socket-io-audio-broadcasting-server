@@ -1,9 +1,9 @@
 /**
- * Audio Player Queue — DJ waiting-queue machinery (music-dj-queue/04 + /05)
+ * Audio Player Queue — DJ waiting-queue machinery
  *
  * The per-room FIFO of waiting userIds that sits alongside the music mutex, plus
  * the atomic Lua that pops/grants it and the grant-emission helpers. Extracted
- * from audio-player.handler.ts (ticket 05) so the handler file stays under the
+ * from audio-player.handler.ts so the handler file stays under the
  * size budget. Self-contained: it depends only on io/redis/logger (plus the
  * videoPlayer key name from the video-player redis leaf module), never on the
  * handler, so the import graph stays acyclic (lifecycle → handler → queue).
@@ -16,16 +16,12 @@ import { fetchSocketsSafe } from "@src/shared/fetch-sockets-safe.js";
 import { reactError } from "@src/shared/react-error.js";
 import { videoPlayerKey } from "@src/domains/video-player/video-player.redis.js";
 
-// ─────────────────────────────────────────────────────────────────
-// Redis key helpers + TTLs (shared with the handler)
-// ─────────────────────────────────────────────────────────────────
-
 export const musicPlayerKey = (roomId: string) => `room:${roomId}:musicPlayer`;
 export const musicStateKey = (roomId: string) => `room:${roomId}:musicState`;
-// music-dj-queue/04: per-room FIFO of waiting userIds (RPUSH tail, LPOP head).
+// per-room FIFO of waiting userIds (RPUSH tail, LPOP head).
 export const musicQueueKey = (roomId: string) => `room:${roomId}:musicQueue`;
 
-// B-5 FIX: TTL for music player keys — safety net if server crashes without cleanup
+// TTL for music player keys — safety net if server crashes without cleanup
 export const MUSIC_PLAYER_TTL_SECONDS = 7200; // 2 hours
 
 // music-dj-queue/04: grace window for a provisional grant hold. A released slot
@@ -35,12 +31,8 @@ export const MUSIC_PLAYER_TTL_SECONDS = 7200; // 2 hours
 // stalling it, and ghost-skip drains dead heads without waiting the grace out.
 export const MUSIC_GRANT_GRACE_TTL_SECONDS = 15;
 
-// ─────────────────────────────────────────────────────────────────
-// Queue Lua (atomic, one round-trip each)
-// ─────────────────────────────────────────────────────────────────
-
 /**
- * music-dj-queue/04: enqueue a waiter (idempotent, per user).
+ * enqueue a waiter (idempotent, per user).
  *
  * KEYS[1]=musicQueue; ARGV[1]=userId, ARGV[2]=ttl. If the user is already in the
  * list (`LPOS` finds them) → refresh the TTL and return their existing 1-based
@@ -121,12 +113,8 @@ end
 return head or ''
 `;
 
-// ─────────────────────────────────────────────────────────────────
-// Queue operations
-// ─────────────────────────────────────────────────────────────────
-
 /**
- * music-dj-queue/04: enqueue `userId` behind the live DJ, idempotently. Returns
+ * enqueue `userId` behind the live DJ, idempotently. Returns
  * their 1-based position (existing if already queued, else the new tail's).
  */
 export async function enqueueMusicWaiter(
@@ -144,7 +132,7 @@ export async function enqueueMusicWaiter(
 }
 
 /**
- * music-dj-queue/04: release the slot held by `userId` and pop+grant the head in
+ * release the slot held by `userId` and pop+grant the head in
  * one round-trip. Returns ['denied', currentHolder] when `userId` is not the
  * holder, else ['released', headUserId | ''].
  */
@@ -165,9 +153,9 @@ export async function releaseAndGrant(
 }
 
 /**
- * music-dj-queue/04: promote the queue head only if the slot is free (provisional
+ * promote the queue head only if the slot is free (provisional
  * grace-TTL SET). Returns the promoted head's userId, or '' if the slot is held
- * (by music, or — room-music-playlist/05 — by a Room Video) or the queue is empty.
+ * (by music, or by a Room Video) or the queue is empty.
  */
 export async function promoteIfFree(
   redis: Redis,
@@ -182,10 +170,6 @@ export async function promoteIfFree(
     String(MUSIC_GRANT_GRACE_TTL_SECONDS),
   )) as string;
 }
-
-// ─────────────────────────────────────────────────────────────────
-// Liveness + grant emission
-// ─────────────────────────────────────────────────────────────────
 
 /**
  * music-dj-queue/01 semantics, io-first: does `userId` still have a live socket
@@ -215,7 +199,7 @@ export async function hasLiveSocketInRoom(
 }
 
 /**
- * music-dj-queue/04: targeted `audioPlayer:granted` to the grantee's room-scoped
+ * targeted `audioPlayer:granted` to the grantee's room-scoped
  * sockets, FLEET-WIDE. Local fast-path via clientManager (when available), else
  * the redis adapter via fetchSocketsSafe filtered by user id — `io.to(socketIds)`
  * routes socket-id rooms across instances. If no socket is found anywhere, log
@@ -249,7 +233,7 @@ export async function grantMusicSlotToUser(
 }
 
 /**
- * music-dj-queue/05: grant the slot to the first LIVE head, skipping ghosts.
+ * grant the slot to the first LIVE head, skipping ghosts.
  *
  * `head` is the current provisional holder (a release/promote just SET it). If it
  * has a live socket in the room → emit the grant and arm the grace timer, done.
@@ -286,7 +270,7 @@ export async function grantChain(
 }
 
 /**
- * music-dj-queue/05: schedule a one-shot promote-if-free just past the grace
+ * schedule a one-shot promote-if-free just past the grace
  * window. If the grantee played, their play refreshed the mutex to the full TTL
  * → `promoteIfFree` sees EXISTS → no-op. If they stayed silent, the 15s
  * provisional key EXPIREd → the next waiter is popped and granted. If another

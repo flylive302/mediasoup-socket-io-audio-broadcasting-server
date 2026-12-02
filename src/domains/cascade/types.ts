@@ -1,9 +1,4 @@
-/**
- * Cascade Types — Shared types for SFU cascade cross-region coordination
- */
 import type { VideoSnapshot } from "@src/domains/video-player/video-player.redis.js";
-
-// ─── Pipe Negotiation ───────────────────────────────────────────
 
 /** Request body for POST /internal/pipe/offer */
 export interface PipeOfferRequest {
@@ -40,9 +35,6 @@ export interface ReverseFinalizeResponse {
   originProducerId: string;
 }
 
-// ─── Relay ──────────────────────────────────────────────────────
-
-/** Payload relayed between instances for socket events */
 export interface RelayPayload {
   roomId: string;
   event: string;
@@ -50,9 +42,6 @@ export interface RelayPayload {
   sourceInstanceId: string;
 }
 
-// ─── Cascade Join ───────────────────────────────────────────────
-
-/** Result of a cross-region cascade join attempt */
 export interface CascadeJoinResult {
   isEdge: boolean;
   originIp?: string;
@@ -60,13 +49,10 @@ export interface CascadeJoinResult {
   originRegion?: string;
 }
 
-/** Info about a remote instance participating in a room */
 export interface RemoteInstance {
   instanceId: string;
   baseUrl: string;
 }
-
-// ─── Origin Snapshot Types ──────────────────────────────────────
 
 export interface OriginParticipant {
   id: number;

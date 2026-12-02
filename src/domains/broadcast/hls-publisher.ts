@@ -1,5 +1,5 @@
 /**
- * HlsPublisher — the FFmpeg + R2 half of the broadcast pipeline (realtime-09).
+ * HlsPublisher — the FFmpeg + R2 half of the broadcast pipeline.
  *
  * Given an SDP (from `SpeakerMixer`) and the speaker count, it:
  *  1. writes the SDP to the work dir and spawns one FFmpeg that mixes the N Opus
@@ -49,7 +49,7 @@ export class HlsPublisher {
   /** Next media-segment index — continues across restarts so numbering is monotonic. */
   private startNumber = 0;
   /**
-   * realtime-19: per-session nonce baked into init/segment file names so a new
+   * per-session nonce baked into init/segment file names so a new
    * session's immutable objects never collide with a previous session's CDN-cached
    * ones (stale-clip replay). Minted in `start()` (session boundary); held stable
    * across intra-session `restart()` so numbering/continuity survives.
@@ -65,7 +65,7 @@ export class HlsPublisher {
   private dirty = false;
   private stopped = false;
   /**
-   * Metrics-only bookkeeping (ticket 32 pt.3): which FFmpeg children we killed
+   * Metrics-only bookkeeping: which FFmpeg children we killed
    * ourselves (stop() / restart()'s SIGKILL), so the exit reason label isn't
    * fooled by a coincidental SIGKILL from elsewhere — e.g. the kernel OOM
    * killer, which a saturation alarm specifically needs to see as
@@ -95,7 +95,7 @@ export class HlsPublisher {
     // (restart() — topology change without a stop — intentionally keeps these.)
     this.masterUploaded = false;
     this.uploadedSegments.clear();
-    // realtime-19: mint a fresh per-session nonce so this session's init/segment
+    // mint a fresh per-session nonce so this session's init/segment
     // objects land at new R2 keys — a late joiner can't be served a previous
     // session's immutable (CDN-cached) segment. restart() keeps this nonce.
     this.sessionNonce = randomBytes(4).toString("hex");
@@ -136,10 +136,6 @@ export class HlsPublisher {
     await this.uploader.removeRoom(this.opts.roomId);
     await rm(this.opts.workDir, { recursive: true, force: true }).catch(() => {});
   }
-
-  // ─────────────────────────────────────────────────────────────────
-  // FFmpeg process
-  // ─────────────────────────────────────────────────────────────────
 
   private async spawnFfmpeg(sdp: string, inputCount: number): Promise<void> {
     this.killFfmpeg();
@@ -211,10 +207,6 @@ export class HlsPublisher {
     this.ffmpeg = null;
   }
 
-  // ─────────────────────────────────────────────────────────────────
-  // Work-dir watch → R2 (publish-safe ordering)
-  // ─────────────────────────────────────────────────────────────────
-
   private startWatching(): void {
     if (this.watcher) return;
     try {
@@ -276,7 +268,7 @@ export class HlsPublisher {
       if (!body) continue; // not fully written yet — next pass picks it up
       await this.uploader.upload(this.opts.roomId, ref, body);
       // The fMP4 init segment can be rewritten on restart, so don't pin it as
-      // immutable (realtime-19: matches the bare or nonce'd init name).
+      // immutable (matches the bare or nonce'd init name).
       if (!isHlsInitFile(ref)) this.uploadedSegments.add(ref);
     }
 

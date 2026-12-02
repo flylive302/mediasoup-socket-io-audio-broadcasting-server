@@ -1,5 +1,5 @@
 /**
- * HlsUploader — pushes FFmpeg's local HLS artifacts to R2 (realtime-09 REACT).
+ * HlsUploader — pushes FFmpeg's local HLS artifacts to R2 (REACT).
  *
  * The FFmpeg muxer writes manifests + fMP4 segments to a local work dir; this
  * uploader mirrors each changed file to the R2 bucket under `<roomId>/<file>`,

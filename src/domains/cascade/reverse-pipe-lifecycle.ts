@@ -1,12 +1,3 @@
-/**
- * ReversePipeLifecycle — owns the reverse-pipe state on edge instances.
- *
- * Edge speakers produce locally; this class opens a reverse pipe to origin so
- * origin (and other edges) can hear them. It owns the `reversedProducers` Map
- * and all methods that set up, connect, and tear down those pipes.
- *
- * CascadeCoordinator delegates to this class for all reverse-pipe operations.
- */
 import { config } from "@src/config/index.js";
 import type { Logger } from "@src/infrastructure/logger.js";
 import { metrics } from "@src/infrastructure/metrics.js";
@@ -47,8 +38,6 @@ export class ReversePipeLifecycle {
     private readonly originUrls: ReadonlyMap<string, string>,
     private readonly logger: Logger,
   ) {}
-
-  // ─── Public API ───────────────────────────────────────────────────────────
 
   async setupReversePipe(
     roomId: string,
@@ -142,7 +131,7 @@ export class ReversePipeLifecycle {
         roomId,
       );
 
-      // dj-talk-over/07: carry the mic/music purpose tag across the reverse
+      // carry the mic/music purpose tag across the reverse
       // pipe so an edge-hosted DJ's music doesn't collide with their mic on
       // origin. Coerce to the two-value contract (pre-feature producers have
       // no source in appData).
@@ -243,8 +232,6 @@ export class ReversePipeLifecycle {
       entry.originTransportId,
     );
   }
-
-  // ─── Private Helpers ─────────────────────────────────────────────────────
 
   private async requestReverseOffer(
     originBaseUrl: string,

@@ -1,6 +1,4 @@
 /**
- * Audio Player Handler — Room music playback coordination
- *
  * Manages a per-room mutex so only one user can play music at a time.
  * The actual audio stream flows through the existing mediasoup producer
  * pipeline (client produces via Web Audio API → distribution routers).
@@ -9,7 +7,7 @@
  * The waiting-queue machinery (FIFO enqueue, atomic release+grant, promote,
  * ghost-skip grant chain, grace timer) lives in ./audio-player.queue.ts.
  *
- * room-video-player/03: music and the Room Video share ONE media slot. With
+ * music and the Room Video share ONE media slot. With
  * VIDEO_PLAYER_ENABLED on, the acquire script also checks the video mutex
  * (foreign video → MEDIA_SLOT_BUSY, my own video → released) and the owner's
  * takeover clears any video. Flag off ⇒ the script never reads the video keys.
@@ -53,14 +51,6 @@ import {
   slotBusyAck,
 } from "@src/domains/video-player/media-slot.js";
 
-// ─────────────────────────────────────────────────────────────────
-// Handlers
-// ─────────────────────────────────────────────────────────────────
-
-/**
- * audioPlayer:play — Acquire the music player mutex and broadcast metadata.
- * Only one user per room can play music at a time.
- */
 const playHandler = createHandler(
   "audioPlayer:play",
   audioPlayerPlaySchema,
@@ -79,12 +69,12 @@ const playHandler = createHandler(
       return { success: false, error: authorization.error };
     }
 
-    // Acquire mutex — stale-proof (music-dj-queue/01): free slot, reuse-if-mine
+    // Acquire mutex — stale-proof: free slot, reuse-if-mine
     // (refreshes TTL so track changes never self-deny), or steal a dead holder's
     // slot (holder with zero live sockets in this room). Only a live, different
     // holder denies.
     let acquired = await acquireMusicSlot(context, roomId, userId);
-    // room-video-player/03: a Room Video holds the media slot — refuse outright.
+    // a Room Video holds the media slot — refuse outright.
     // The waiting queue lines up behind a DJ, never behind a video.
     if (!acquired.acquired && acquired.heldBy === "video") return slotBusyAck(acquired);
     if (!acquired.acquired) {
@@ -114,7 +104,7 @@ const playHandler = createHandler(
             : { success: false, error: Errors.MUSIC_ALREADY_PLAYING };
         }
       } else {
-        // music-dj-queue/05: a different head was promoted in the race window —
+        // a different head was promoted in the race window —
         // grant it through the ghost-skip chain (the head may itself be dead).
         if (promoted && promoted !== String(userId)) {
           await grantChain(context.io, context.redis, roomId, promoted, context.clientManager);
@@ -134,7 +124,7 @@ const playHandler = createHandler(
     });
     await context.redis.setex(musicStateKey(roomId), MUSIC_PLAYER_TTL_SECONDS, state);
 
-    // room-video-player/03: the acquire released a Room Video (mine, or a
+    // the acquire released a Room Video (mine, or a
     // proven-dead Controller's) — clear it for the room before music starts.
     if (acquired.releasedVideo !== null) {
       await announceVideoStoppedByMusic(
@@ -229,7 +219,7 @@ const takeoverHandler = createHandler(
       }
     }
 
-    // room-video-player/03: one media slot — the owner's music also ends any
+    // one media slot — the owner's music also ends any
     // Room Video. Cleared AFTER the music SET: a video acquire racing in between
     // sees the owner's music and is refused, so both are never held at once.
     if (config.VIDEO_PLAYER_ENABLED) {
@@ -262,10 +252,6 @@ const takeoverHandler = createHandler(
   },
 );
 
-/**
- * audioPlayer:stop — Release the music player mutex and broadcast stop.
- * Only the current music player can stop (or disconnect cleanup).
- */
 const stopHandler = createHandler(
   "audioPlayer:stop",
   audioPlayerStopSchema,
@@ -281,7 +267,6 @@ const stopHandler = createHandler(
       return { success: false, error: Errors.NOT_AUTHORIZED };
     }
 
-    // Broadcast stop to all room members
     broadcastToRoom(
       context.io,
       roomId,
@@ -297,7 +282,7 @@ const stopHandler = createHandler(
     );
 
     // EXECUTE (release contract, not fire-and-forget): grant the head their turn.
-    // music-dj-queue/05: grantChain skips ghost heads and arms the grace timer.
+    // grantChain skips ghost heads and arms the grace timer.
     if (head) {
       await grantChain(context.io, context.redis, roomId, head, context.clientManager);
     }
@@ -309,7 +294,6 @@ const stopHandler = createHandler(
 );
 
 /**
- * audioPlayer:stateUpdate — Relay playback progress to room.
  * Sent periodically (~every 2s) by the music player client for UI sync.
  */
 const stateUpdateHandler = createHandler(
@@ -319,7 +303,7 @@ const stateUpdateHandler = createHandler(
     const { roomId, position, isPaused } = payload;
     const userId = socket.data.user.id;
 
-    // room-music-playlist/03: GATE (am I the music player?) + the state write for
+    // GATE (am I the music player?) + the state write for
     // new joiners + the mutex TTL refresh are ONE atomic script — a release between
     // separate round trips can no longer resurrect `musicState` without a holder.
     const authorized = await updateMusicPlaybackState(context.redis, roomId, userId, position, isPaused);
@@ -327,7 +311,7 @@ const stateUpdateHandler = createHandler(
       return { success: false, error: Errors.NOT_AUTHORIZED };
     }
 
-    // V-4 FIX: Use cascade-aware emit so cross-region users see playback updates
+    // Use cascade-aware emit so cross-region users see playback updates
     emitToRoom(socket, roomId, "audioPlayer:stateChanged", {
       state: isPaused ? "paused" : "playing",
       userId,
@@ -339,8 +323,6 @@ const stateUpdateHandler = createHandler(
 );
 
 /**
- * audioPlayer:leaveQueue — Cancel a waiting-queue spot (music-dj-queue/05).
- *
  * Removing yourself is always allowed, so there is no GATE beyond the schema and
  * the standard in-room check (matches playHandler). EXECUTE is a single LREM —
  * single-command atomicity suffices, no Lua. Idempotent: a not-queued user acks
@@ -365,10 +347,6 @@ const leaveQueueHandler = createHandler(
   },
 );
 
-// ─────────────────────────────────────────────────────────────────
-// Stage helpers
-// ─────────────────────────────────────────────────────────────────
-
 /**
  * music-dj-queue/01: fleet-wide liveness — does `userId` still have a live
  * socket in `roomId` (optionally excluding one socket id)? Thin AppContext-shaped
@@ -390,11 +368,11 @@ export async function userHasLiveSocketInRoom(
 }
 
 /**
- * music-dj-queue/01: acquire the room's music slot, stale-proof — one atomic
+ * acquire the room's music slot, stale-proof — one atomic
  * script per attempt (media-slot.redis.ts):
  *   - free slot, reuse-if-mine (refreshes the TTL so a track change never
  *     self-denies), or CAS-steal a holder proven dead;
- *   - room-video-player/03, flag on: the video mutex is checked in the same
+ *   - flag on: the video mutex is checked in the same
  *     script — a foreign video denies, my own video is released.
  * A denial by a DIFFERENT holder triggers the fleet-wide liveness check
  * (`userHasLiveSocketInRoom`: local clientManager fast-path, then the Socket.IO
@@ -412,13 +390,9 @@ async function acquireMusicSlot(
   );
 }
 
-// ─────────────────────────────────────────────────────────────────
-// Cleanup on disconnect/leave — exported for use in socket/index.ts
-// ─────────────────────────────────────────────────────────────────
-
 /**
  * Release the room's music mutex + broadcast stop, but ONLY if `userId` is
- * the current music player — a no-op otherwise (dj-talk-over/02: kicking a
+ * the current music player — a no-op otherwise (kicking a
  * non-DJ must never touch the room's music).
  *
  * Shared by every user-removal path that must make music die with its DJ:
@@ -433,9 +407,9 @@ export async function releaseMusicPlayerForUser(
   userId: number,
   cascadeRelay: import("@src/domains/cascade/cascade-relay.js").CascadeRelay | null,
 ): Promise<void> {
-  // music-dj-queue/04: same atomic release+grant as stopHandler. A non-holder
+  // same atomic release+grant as stopHandler. A non-holder
   // stays a strict no-op ('denied' → return), so kicking/evicting a non-DJ never
-  // touches the room's music (dj-talk-over/02). On release the head is granted.
+  // touches the room's music. On release the head is granted.
   const [status, head] = await releaseAndGrant(redis, roomId, String(userId));
   if (status === "denied") return;
 
@@ -465,7 +439,6 @@ export async function releaseMusicPlayerForUser(
 }
 
 /**
- * Get the current music player state for a room.
  * Used by room:join to include music state in the initial ack.
  */
 export async function getMusicPlayerState(
@@ -501,10 +474,6 @@ export async function getMusicPlayerState(
     return null;
   }
 }
-
-// ─────────────────────────────────────────────────────────────────
-// Export: Register all audio player handlers on a socket
-// ─────────────────────────────────────────────────────────────────
 
 export const audioPlayerHandler = (socket: Socket, context: AppContext) => {
   socket.on("audioPlayer:play", playHandler(socket, context));

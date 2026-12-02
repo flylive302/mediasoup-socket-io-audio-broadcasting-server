@@ -55,10 +55,7 @@ export class EdgePipeLifecycle {
     this.originSnapshot = new OriginSnapshot(logger);
   }
 
-  // ─── Public API ───────────────────────────────────────────────────
-
   /**
-   * Request a pipe from the origin for a specific producer.
    * Idempotent: returns the cached edge-local producer id if already piped.
    * Coalesces concurrent calls for the same producer to one setup attempt.
    */
@@ -88,7 +85,6 @@ export class EdgePipeLifecycle {
   }
 
   /**
-   * Fetch origin's full producer list and pipe each one to the edge.
    * Coalesces concurrent joins so origin is only hit once per burst.
    */
   async fetchAndPipeExistingProducers(
@@ -193,7 +189,7 @@ export class EdgePipeLifecycle {
         },
         sourceInstanceId: selfId,
       }),
-      // realtime-20: bound this internal POST. On the snapshot-miss recovery's
+      // bound this internal POST. On the snapshot-miss recovery's
       // re-attach (Case B: ≤90s after origin death, owner CAS not yet expired so
       // `handleSameRegionEdge` re-reads the still-stale `:origin` info and points
       // back at the dead host), an UNTIMED fetch to that dead IP would hang far
@@ -215,7 +211,7 @@ export class EdgePipeLifecycle {
       );
     }
 
-    // F-43: drain in-flight setups before clearing state so a late-completing
+    // drain in-flight setups before clearing state so a late-completing
     // setup doesn't register against a freshly-closed cluster (ghost resource).
     const inflight: Promise<unknown>[] = [];
     for (const [key, p] of this.pendingPipes) {
@@ -229,8 +225,6 @@ export class EdgePipeLifecycle {
 
     this.pipedProducers.delete(roomId);
   }
-
-  // ─── Private helpers ──────────────────────────────────────────────
 
   private async doRequestPipeForProducer(
     roomId: string,

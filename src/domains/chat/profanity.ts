@@ -13,7 +13,7 @@
  * "assist", "Scunthorpe") are never touched.
  */
 
-// ── Built-in word list (~150 common English profanities/slurs/sexual terms).
+// Built-in word list (~150 common English profanities/slurs/sexual terms).
 // Lowercase, no punctuation — each entry is a single "word" (letters only).
 const BUILT_IN_WORDS: readonly string[] = [
   "2g1c", "acrotomophilia", "anal", "anilingus", "anus", "arse", "arsehole",

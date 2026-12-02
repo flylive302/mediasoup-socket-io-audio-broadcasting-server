@@ -1,5 +1,5 @@
 /**
- * SpeakerMixer — mediasoup-side RTP egress for the broadcast tier (realtime-09).
+ * SpeakerMixer — mediasoup-side RTP egress for the broadcast tier.
  *
  * For each seated speaker's producer it opens a PlainTransport on the room's
  * source router and consumes the producer onto it (paused), pointing the RTP at
@@ -21,7 +21,7 @@
  * Ports: allocated from a small localhost pool (RTP only, rtcpMux), well clear of
  * the mediasoup WebRTC range; freed ports are reused. The pool itself
  * (`MixerPortRegistry`) is shared across every Room's mixer on the instance —
- * see that module's header for why a per-mixer pool was not safe (aws-app-affinity-10).
+ * see that module's header for why a per-mixer pool was not safe.
  */
 import type * as mediasoup from "mediasoup";
 import type { Logger } from "pino";
@@ -46,7 +46,6 @@ export class SpeakerMixer {
     private readonly portRegistry: MixerPortRegistry,
   ) {}
 
-  /** Current number of mixed speakers. */
   get size(): number {
     return this.entries.size;
   }
@@ -60,7 +59,6 @@ export class SpeakerMixer {
     const desired = new Set(producerIds);
     let changed = false;
 
-    // Remove producers that left.
     for (const producerId of [...this.entries.keys()]) {
       if (!desired.has(producerId)) {
         this.remove(producerId);
@@ -68,7 +66,6 @@ export class SpeakerMixer {
       }
     }
 
-    // Add producers that joined.
     for (const producerId of producerIds) {
       if (!this.entries.has(producerId)) {
         const added = await this.add(producerId);
@@ -117,10 +114,6 @@ export class SpeakerMixer {
       this.remove(producerId);
     }
   }
-
-  // ─────────────────────────────────────────────────────────────────
-  // Helpers
-  // ─────────────────────────────────────────────────────────────────
 
   private async add(producerId: string): Promise<boolean> {
     // Loud on purpose: an exhausted pool must fail the broadcast op visibly

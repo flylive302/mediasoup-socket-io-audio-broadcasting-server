@@ -1,6 +1,6 @@
 /**
  * MixerPortRegistry — instance-scoped local UDP port allocator for
- * `SpeakerMixer`'s FFmpeg RTP receive legs (aws-app-affinity-10).
+ * `SpeakerMixer`'s FFmpeg RTP receive legs.
  *
  * Previously each `SpeakerMixer` kept its own used-port set, so every Room's
  * mixer started searching at the same base port with no cross-Room registry —
@@ -60,7 +60,6 @@ export class MixerPortRegistry {
     return port;
   }
 
-  /** Return a port to the pool so a later allocate() can reuse it. */
   release(port: number): void {
     this.usedPorts.delete(port);
     metrics.hlsMixerPortsInUse.set(this.usedPorts.size);

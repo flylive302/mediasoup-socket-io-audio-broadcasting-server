@@ -1,6 +1,4 @@
 /**
- * Cascade Relay — HTTP-based signaling relay for cross-region Socket.IO events
- *
  * When a socket event is emitted in a room that spans multiple regions,
  * the relay forwards the event to all remote instances so their local
  * users see it. This handles chat, seat changes, user joins/leaves, etc.
@@ -24,12 +22,6 @@ export class CascadeRelay {
     this.selfId = config.INSTANCE_ID;
   }
 
-  // ─── Registration ─────────────────────────────────────────────
-
-  /**
-   * Register a remote instance for a room.
-   * Called when an edge setup completes for a room.
-   */
   registerRemote(roomId: string, instance: RemoteInstance): void {
     let instances = this.remoteInstances.get(roomId);
     if (!instances) {
@@ -43,10 +35,6 @@ export class CascadeRelay {
     );
   }
 
-  /**
-   * Unregister a remote instance for a room.
-   * Called when an edge disconnects or room closes.
-   */
   unregisterRemote(roomId: string, instanceId: string): void {
     const instances = this.remoteInstances.get(roomId);
     if (instances) {
@@ -61,25 +49,16 @@ export class CascadeRelay {
     );
   }
 
-  /**
-   * Check if a room has any remote instances.
-   */
   hasRemotes(roomId: string): boolean {
     const instances = this.remoteInstances.get(roomId);
     return instances !== undefined && instances.size > 0;
   }
 
-  /**
-   * Clean up all remote registrations for a room.
-   */
   cleanupRoom(roomId: string): void {
     this.remoteInstances.delete(roomId);
   }
 
-  // ─── Relay ────────────────────────────────────────────────────
-
   /**
-   * Relay a socket event to all remote instances for this room.
    * Skips the instance identified by excludeInstanceId (the source of the event).
    */
   async relayToRemote(
@@ -110,8 +89,6 @@ export class CascadeRelay {
     // Fire-and-forget — don't block the handler on relay completion
     await Promise.allSettled(promises);
   }
-
-  // ─── Private ──────────────────────────────────────────────────
 
   private async sendRelay(
     instance: RemoteInstance,
