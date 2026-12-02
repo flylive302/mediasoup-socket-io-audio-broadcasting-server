@@ -1,5 +1,5 @@
 /**
- * Media slot — Redis scripts for the room's ONE media slot (room-video-player/03, PRD D1).
+ * Media slot — Redis scripts for the room's ONE media slot (room-video-player/03).
  *
  * A room never runs DJ music and a Room Video at the same time. The two mutexes
  * stay where they were — `room:{id}:musicPlayer` (audio-player) and
@@ -21,7 +21,7 @@
  * ('' disables) — the CAS shape of the music-dj-queue/01 stale-proof acquire. The
  * caller proves "no live socket in the room" before passing it.
  *
- * Rule "A" (room-music-playlist/04 + 05) — a Room Video starting CLEARS the music
+ * Rule "A" — a Room Video starting CLEARS the music
  * waiting line (`musicQueue`): the same script that grants the video (acquire,
  * re-play, steal, owner takeover) DELs it and returns how many waiters it dropped.
  * Releasing a DJ's music here never pops or grants a waiter — a grantee could not

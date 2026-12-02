@@ -1,5 +1,5 @@
 /**
- * Video Player Domain — Room Video, watched together (room-video-player).
+ * Video Player Domain — Room Video, watched together.
  *
  * A synced link, never a stream: MSAB holds the Snapshot (who controls, which
  * Source, paused, position at a server timestamp) and every client plays the

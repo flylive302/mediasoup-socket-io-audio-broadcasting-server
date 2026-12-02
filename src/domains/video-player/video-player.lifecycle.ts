@@ -1,5 +1,5 @@
 /**
- * Video Player — release paths (room-video-player/03, PRD D1).
+ * Video Player — release paths.
  *
  * The Room Video ends when its Controller is gone from the room:
  *   - disconnect of their LAST live socket in the room  → videoPlayerLifecycle

@@ -1,5 +1,5 @@
 /**
- * Video Player — pure GATE helpers (room-video-player/02). No I/O.
+ * Video Player — pure GATE helpers. No I/O.
  */
 import { Errors } from "@src/shared/errors.js";
 import type { VideoSource } from "./video-player.redis.js";

@@ -11,11 +11,11 @@
  * (sender included) on play / takeover / pause / resume / seek / stop / ended.
  * The 2 s heartbeat is NOT relayed — clients extrapolate from positionAtTs + elapsed.
  *
- * Media slot (03): play refuses with MEDIA_SLOT_BUSY while another user holds
+ * Media slot: play refuses with MEDIA_SLOT_BUSY while another user holds
  * the music or the video; the owner's takeover overwrites both. Whoever is
  * displaced hears it on their own sockets (`audioPlayer:revoked` /
  * `videoPlayer:revoked`). A started video also wipes the music waiting line; the
- * room hears `audioPlayer:queueCleared {roomId, reason:'video'}` (room-music-playlist/04).
+ * room hears `audioPlayer:queueCleared {roomId, reason:'video'}`.
  * Release paths beyond stop/ended: video-player.lifecycle.ts.
  */
 import type { Server, Socket } from "socket.io";
@@ -52,10 +52,6 @@ import {
   emitToUserInRoom,
   slotBusyAck,
 } from "./media-slot.js";
-
-// ─────────────────────────────────────────────────────────────────
-// Handlers
-// ─────────────────────────────────────────────────────────────────
 
 /** videoPlayer:play — a room manager starts (or changes) the Room Video. */
 const playHandler = createHandler(
@@ -151,10 +147,6 @@ const heartbeatHandler = createHandler(
 const stopHandler = releaseHandler("videoPlayer:stop");
 const endedHandler = releaseHandler("videoPlayer:ended");
 
-// ─────────────────────────────────────────────────────────────────
-// Handler factories
-// ─────────────────────────────────────────────────────────────────
-
 /** pause / resume / seek: holder-only write, then fan the new Snapshot out. */
 function transportHandler(event: string, mode: PausedMode) {
   return createHandler(event, videoPlayerPositionSchema, async (payload, socket, context) => {
@@ -183,10 +175,6 @@ function releaseHandler(event: string) {
   });
 }
 
-// ─────────────────────────────────────────────────────────────────
-// Stage helpers
-// ─────────────────────────────────────────────────────────────────
-
 function isInRoom(socket: Socket, context: AppContext, roomId: string): boolean {
   return context.clientManager.getClient(socket.id)?.roomId === roomId;
 }
@@ -212,7 +200,7 @@ function newDraft(
  * Tell whoever the acquire displaced, before the new Snapshot goes out: a DJ
  * whose music was released (the starter themself included — see
  * announceMusicStoppedByVideo), the room's music waiters when the acquire wiped
- * their line (rule "A", room-music-playlist/04), and a different previous Controller.
+ * their line (rule "A"), and a different previous Controller.
  */
 async function announceSlotTaken(
   context: AppContext,
@@ -263,10 +251,6 @@ export async function releaseVideoPlayerForUser(
   logger.info({ roomId, userId }, "Room Video released");
   return true;
 }
-
-// ─────────────────────────────────────────────────────────────────
-// Export: register all video player handlers on a socket
-// ─────────────────────────────────────────────────────────────────
 
 export const videoPlayerHandler = (socket: Socket, context: AppContext): void => {
   socket.on("videoPlayer:play", playHandler(socket, context));

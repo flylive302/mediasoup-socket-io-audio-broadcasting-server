@@ -1,5 +1,5 @@
 /**
- * Video Player — Redis keys, atomic Lua scripts, Snapshot reads (room-video-player/02).
+ * Video Player — Redis keys, atomic Lua scripts, Snapshot reads.
  *
  * Two keys per room, both on the DURABLE client (`context.redis`), both TTL 7200 s:
  *   room:{id}:videoPlayer = Controller userId (the mutex)
@@ -7,7 +7,7 @@
  *
  * Every check-then-act is ONE Lua script (the recurring MSAB bug shape is a GET,
  * an `await`, then a SET that a rival wrote in between). Unlike music:
- *   - acquire (media-slot.redis.ts, ticket 03 — it also checks the music mutex)
+ *   - acquire (media-slot.redis.ts — it also checks the music mutex)
  *     writes the mutex AND the Snapshot in one script, so there is never a mutex
  *     without a Snapshot (or a Snapshot without its holder);
  *   - every Controller write (pause/resume/seek/heartbeat) refreshes BOTH TTLs —
@@ -20,7 +20,7 @@
  * link as out-of-order. A cleared slot (`stateChanged null`) resets the client's
  * last-seen revision, so a fresh session starting at 1 is accepted.
  *
- * Media-slot exclusivity with music and owner takeover: media-slot.redis.ts (03).
+ * Media-slot exclusivity with music and owner takeover: media-slot.redis.ts.
  */
 import type { Redis } from "ioredis";
 import { logger } from "@src/infrastructure/logger.js";

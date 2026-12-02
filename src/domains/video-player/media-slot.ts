@@ -98,7 +98,7 @@ export async function announceMusicStoppedByVideo(
 }
 
 /**
- * Rule "A" (room-music-playlist/04): a Room Video took the media slot and the same
+ * Rule "A": a Room Video took the media slot and the same
  * acquire script wiped the music waiting line. Every client in the room hears
  * `audioPlayer:queueCleared { roomId, reason: 'video' }` — a broadcast, not a
  * targeted emit: waiters may sit on any instance, and the starter can be a waiter
