@@ -31,10 +31,10 @@ function correlationHeader(): Record<string, string> {
     : { "X-Correlation-ID": correlationId };
 }
 
-const ROLE_CACHE_TTL_MS = 30_000; // 30 seconds
-// B-6 FIX: Prevent unbounded growth of roleCache
+const ROLE_CACHE_TTL_MS = 30_000;
+// Prevent unbounded growth of roleCache
 const ROLE_CACHE_MAX_SIZE = 5_000;
-const ROLE_CACHE_PRUNE_INTERVAL_MS = 60_000; // 1 minute
+const ROLE_CACHE_PRUNE_INTERVAL_MS = 60_000;
 
 export class LaravelClient {
   private readonly roleCache = new Map<
@@ -44,7 +44,7 @@ export class LaravelClient {
   private roleCachePruneTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor(private readonly logger: Logger) {
-    // B-6 FIX: Periodic pruner to evict stale entries (same pattern as seat.owner.ts SEAT-004)
+    // Periodic pruner to evict stale entries (same pattern as seat.owner.ts SEAT-004)
     this.roleCachePruneTimer = setInterval(() => {
       this.pruneRoleCache();
     }, ROLE_CACHE_PRUNE_INTERVAL_MS);
@@ -60,7 +60,6 @@ export class LaravelClient {
     }
   }
 
-  /** Evict expired entries from the role cache */
   private pruneRoleCache(): void {
     const now = Date.now();
     let pruned = 0;
@@ -78,9 +77,6 @@ export class LaravelClient {
     }
   }
 
-  /**
-   * Send a batch of gifts to Laravel for processing
-   */
   async processGiftBatch(
     transactions: GiftTransaction[],
   ): Promise<BatchProcessingResult> {
@@ -114,9 +110,6 @@ export class LaravelClient {
     return result;
   }
 
-  /**
-   * Notify Laravel about room status changes (closed, live, etc)
-   */
   async updateRoomStatus(
     roomId: string,
     status: RoomStatusUpdate,
@@ -138,10 +131,6 @@ export class LaravelClient {
     }
   }
 
-  /**
-   * Fetch cascade routing info for a room.
-   * Returns the origin instance's region, IP, and port so edges can connect.
-   */
   async getCascadeInfo(roomId: string): Promise<CascadeInfo> {
     try {
       const response = await this.get(
@@ -181,10 +170,6 @@ export class LaravelClient {
     }
   }
 
-  // ─────────────────────────────────────────────────────────────────
-  // Private Helpers
-  // ─────────────────────────────────────────────────────────────────
-
   private async post(endpoint: string, body: unknown): Promise<Response> {
     const url = `${config.LARAVEL_API_URL}${endpoint}`;
     const metricsLabel = metricsEndpointLabel(endpoint);
@@ -203,7 +188,7 @@ export class LaravelClient {
           "Content-Type": "application/json",
           Accept: "application/json",
           "X-Internal-Key": config.LARAVEL_INTERNAL_KEY,
-          // F-64: per-instance throttle key so MSAB instances don't share one bucket
+          // per-instance throttle key so MSAB instances don't share one bucket
           "X-Instance-ID": config.INSTANCE_ID,
           ...correlationHeader(),
         },
@@ -243,7 +228,7 @@ export class LaravelClient {
           "Content-Type": "application/json",
           Accept: "application/json",
           "X-Internal-Key": config.LARAVEL_INTERNAL_KEY,
-          // F-64: per-instance throttle key so MSAB instances don't share one bucket
+          // per-instance throttle key so MSAB instances don't share one bucket
           "X-Instance-ID": config.INSTANCE_ID,
           ...correlationHeader(),
         },
@@ -265,8 +250,8 @@ export class LaravelClient {
   }
 
   /**
-   * Periodic liveness heartbeat for Laravel's placement registry
-   * (aws-production/24 follow-up). Before this, the registry was fed only by
+   * Periodic liveness heartbeat for Laravel's placement registry.
+   * Before this, the registry was fed only by
    * room-status posts — an idle, freshly booted box never appeared, so it
    * never received rooms and drains onto it moved nothing. Never throws.
    */
@@ -292,7 +277,7 @@ export class LaravelClient {
 
   /**
    * Mark THIS instance draining (true) or back in service (false) in
-   * Laravel's placement registry (aws-production/20). Identity travels via
+   * Laravel's placement registry. Identity travels via
    * the X-Instance-ID header every call already carries — Laravel refuses
    * payload-named instances, so MSAB can only ever drain itself.
    * Returns whether Laravel acknowledged; never throws (drain must proceed
@@ -323,7 +308,7 @@ export class LaravelClient {
 
   /**
    * Ask Laravel to re-pin one bounded batch of this instance's Rooms to
-   * healthy instances (aws-production/20). Returns Laravel's honest batch
+   * healthy instances. Returns Laravel's honest batch
    * counts, or null on any failure — callers decide whether to retry.
    */
   async repinRooms(limit: number): Promise<RepinBatchResult | null> {
@@ -359,8 +344,8 @@ export class LaravelClient {
 
   /**
    * Tell Laravel this instance now owns `roomId` (won or reclaimed the CAS
-   * claim) so `rooms.pinned_instance` converges on the real owner
-   * (room-pin-owner-mismatch/01). REACT: fire-and-forget, never throws —
+   * claim) so `rooms.pinned_instance` converges on the real owner.
+   * REACT: fire-and-forget, never throws —
    * a miss only means the read-time fallback stays stale until the next win.
    */
   async assertRoomPin(roomId: string): Promise<boolean> {
@@ -446,7 +431,7 @@ export class LaravelClient {
   }
 
   /**
-   * F-67: fetch user-token revocations recorded at/after `since` (unix
+   * fetch user-token revocations recorded at/after `since` (unix
    * seconds). Backs the MSAB revocation backfill poller — recovers
    * revocations whose real-time SNS emit this instance missed.
    */
@@ -487,7 +472,7 @@ export class LaravelClient {
   }
 
   /**
-   * gift-authority-tick-fanout/09: full gift catalog snapshot for the room
+   * full gift catalog snapshot for the room
    * server's boot fetch / TTL refresh / `gift.catalog.updated` refresh.
    * Throws on a non-ok response or network error so the caller
    * (catalogCache) can apply its own boot-backoff / keep-last-good policy —
@@ -570,10 +555,6 @@ export class LaravelClient {
     };
   }
 
-  /**
-   * Check if a user is a room admin/owner
-   * Returns the user's role in the room or null if not a member
-   */
   async getMemberRole(
     roomId: string,
     userId: string,
@@ -613,9 +594,6 @@ export class LaravelClient {
   }
 
   /**
-   * Check if user can manage room (is owner or admin).
-   * Uses a role cache to avoid redundant HTTP calls.
-   *
    * Note: Callers typically call verifyRoomOwner first (which has its own cache),
    * so we only need to check admin role here — no need to re-fetch room data.
    */
@@ -632,7 +610,7 @@ export class LaravelClient {
 
     const role = await this.getMemberRole(roomId, userId);
     if (role) {
-      // B-6 FIX: Enforce hard cap — prune first, then only cache if under limit
+      // Enforce hard cap — prune first, then only cache if under limit
       if (this.roleCache.size >= ROLE_CACHE_MAX_SIZE) {
         this.pruneRoleCache();
       }

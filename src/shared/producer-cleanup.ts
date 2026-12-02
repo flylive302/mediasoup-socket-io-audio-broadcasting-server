@@ -1,11 +1,11 @@
 /**
- * Shared producer-cleanup helper — dj-talk-over/02.
+ * Shared producer-cleanup helper.
  *
  * Kick, seat-lock, and shrink-eviction all remove a user from a seat/Room
  * server-side and must close EVERY producer that user holds (mic AND music),
  * not just their voice — otherwise a DJ's music (or a lingering mic) keeps
  * flowing after they've been displaced. This factors out the mic-only close
- * loop that used to be duplicated across those three call sites (dj-talk-over/01).
+ * loop that used to be duplicated across those three call sites.
  *
  * F-45 ownership guard preserved per-producer: a rapid disconnect→reconnect→
  * produce (or mute/unmute) can replace a tracked producer id before this runs;

@@ -19,7 +19,7 @@ export interface RetryOptions {
   accept?: (result: unknown) => boolean;
   /**
    * Return false to abort immediately (rethrow) instead of retrying — for
-   * errors where a retry is futile by construction (prod-bugs 09: mediasoup
+   * errors where a retry is futile by construction (mediasoup
    * "handler already exists" means the entity is half-created; retrying the
    * same call can only collide again).
    */

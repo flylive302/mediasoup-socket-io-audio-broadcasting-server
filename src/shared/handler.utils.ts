@@ -1,7 +1,3 @@
-/**
- * Socket handler utilities
- * Provides a createHandler wrapper for consistent validation, error handling, and metrics
- */
 import { z } from "zod";
 import type { Socket } from "socket.io";
 import * as Sentry from "@sentry/node";
@@ -16,7 +12,7 @@ import { metrics } from "@src/infrastructure/metrics.js";
 import { seenRecently } from "@src/infrastructure/sentry/dedupe.js";
 
 /**
- * F-3: record per-event throughput + latency for every wrapped handler.
+ * record per-event throughput + latency for every wrapped handler.
  * Without this the entire flylive_socket_events_total /
  * flylive_socket_event_latency_seconds series are empty and any
  * dashboard/alert built on them silently never fires.
@@ -33,36 +29,21 @@ function recordEvent(
   );
 }
 
-/**
- * Standard handler result shape
- */
 export interface HandlerResult {
   success: boolean;
   error?: string;
   data?: unknown;
 }
 
-/**
- * Handler function signature
- */
 type HandlerFn<TPayload> = (
   payload: TPayload,
   socket: Socket,
   context: AppContext,
 ) => Promise<HandlerResult>;
 
-/**
- * Callback function signature from Socket.IO
- */
 type SocketCallback = (result: HandlerResult) => void;
 
 /**
- * Create a wrapped socket event handler with:
- * - Zod schema validation
- * - Centralized error handling
- * - Logging with correlation IDs
- * - Metrics tracking (when metrics are available)
- *
  * @param eventName - The socket event name (for logging/metrics)
  * @param schema - Zod schema to validate the payload
  * @param handler - The actual handler function
@@ -100,7 +81,6 @@ export function createHandler<TPayload>(
         const startTime = Date.now();
         const userId = socket.data.user?.id;
 
-        // 1. Validate payload
         const parseResult = schema.safeParse(rawPayload);
         if (!parseResult.success) {
           logger.debug(
@@ -149,7 +129,6 @@ export function createHandler<TPayload>(
           return;
         }
 
-        // 2. Execute handler
         try {
           const result = await handler(parseResult.data, socket, context);
 

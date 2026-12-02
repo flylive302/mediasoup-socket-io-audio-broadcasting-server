@@ -58,7 +58,6 @@ import {
 } from "@src/domains/gift/luckyShownClaim.js";
 import { refreshNow as refreshGiftCatalogNow } from "@src/domains/gift/catalogCache.js";
 
-/** Payload for auth.force_disconnect relay event */
 interface ForceDisconnectPayload {
   reason: string;
   blocked_until?: string | null;
@@ -68,7 +67,7 @@ interface ForceDisconnectPayload {
 export class EventRouter {
   /** Records app-scope slides so late joiners can replay them (see room:join). */
   private readonly activeAppSlides: ActiveAppSlidesRepository;
-  /** ADR 0017 / room-blocks 03: Redis mirror of the Laravel block gate. */
+  /** ADR 0017: Redis mirror of the Laravel block gate. */
   private readonly roomBlockRepo: RoomBlockRepository;
 
   constructor(
@@ -79,7 +78,7 @@ export class EventRouter {
     private readonly redis: Redis,
     private readonly roomStateRepo?: RoomStateRepository,
     /**
-     * realtime-13 (L2): force-close a room's cluster IF it is hosted on this
+     * force-close a room's cluster IF it is hosted on this
      * instance. Gated by the caller on local ownership so the unsafe
      * orphan-reap path is never taken from an admin force-close — a non-hosting
      * instance simply does nothing (Laravel reconciles the DB independently).
@@ -89,7 +88,7 @@ export class EventRouter {
       reason: string,
     ) => Promise<void>,
     /**
-     * room-seat-caps/02: source of the shrink-eviction path (producer close +
+     * source of the shrink-eviction path (producer close +
      * seat:cleared/seat:evicted). Optional so existing unit tests that
      * construct EventRouter without it keep passing — syncRoomSettings simply
      * skips eviction (still updates seatCount) when unset.
@@ -110,12 +109,8 @@ export class EventRouter {
     this.roomBlockRepo = new RoomBlockRepository(this.redis, this.logger);
   }
 
-  /**
-   * Route an event to appropriate Socket.IO targets
-   */
   async route(eventIn: LaravelEvent): Promise<EventRoutingResult> {
     let event: LaravelEvent = eventIn;
-    // Allowlist gate — only registered events pass through
     if (!KNOWN_EVENT_SET.has(event.event)) {
       this.logger.error(
         { event: event.event, correlationId: event.correlation_id },
@@ -128,7 +123,7 @@ export class EventRouter {
       return { delivered: false, targetCount: 0, error: "Unknown event" };
     }
 
-    // account-bans 18: the re-check kick is only ever per user; without one it must not
+    // the re-check kick is only ever per user; without one it must not
     // fall through to a room / broadcast pass-through.
     if (event.event === RELAY_EVENTS.auth.RECHECK_DISCONNECT && event.user_id === null) {
       this.logger.warn(
@@ -151,7 +146,7 @@ export class EventRouter {
       "Routing event",
     );
 
-    // aws-production 22: fleet-wide fan-out claim. Laravel fans the same
+    // fleet-wide fan-out claim. Laravel fans the same
     // envelope to every instance AND every io.to().emit() rides the Redis
     // adapter fleet-wide — two redundant fan-outs, so an N-instance fleet
     // delivers each event N times per client. Every instance still runs its
@@ -170,7 +165,7 @@ export class EventRouter {
       metrics.laravelEventsFanoutSuppressed.inc({ event_type: event.event });
     }
 
-    // gift-cashback-latency 08: a lucky result is also delivered inline in the
+    // a lucky result is also delivered inline in the
     // gift batch response (giftBuffer.ts). Whichever path reaches MSAB first
     // shows it; this copy loses if the inline path already did. Only asked once
     // the fan-out claim is won (no point claiming for an emit we won't make) and
@@ -211,7 +206,7 @@ export class EventRouter {
       switch (target.type) {
         case "user":
         case "user_in_room":
-          // account-bans 18: the re-check kick never reaches the client as an event.
+          // the re-check kick never reaches the client as an event.
           result = shouldEmit && event.event !== RELAY_EVENTS.auth.RECHECK_DISCONNECT
             ? await this.emitToUser(target.userId, event.event, event.payload)
             : { delivered: true, targetCount: 0 };
@@ -239,7 +234,7 @@ export class EventRouter {
           break;
       }
 
-      // gift-cashback-latency 08: we won the lucky shown-once claim but the
+      // we won the lucky shown-once claim but the
       // sender had no live socket, so nothing was shown. Hand the claim back so
       // the inline copy can still show it (mirrors the inline rule: no socket,
       // no claim). Only a user-targeted emit can come back undelivered. Fails
@@ -269,7 +264,6 @@ export class EventRouter {
         durationSec,
       );
 
-      // RL-007 FIX: Remove optional chaining — metric is always initialized
       metrics.laravelEventsReceived.inc({
         event_type: event.event,
         delivered: result.delivered ? "true" : "false",
@@ -279,7 +273,7 @@ export class EventRouter {
       // These are the REACT layer of the INTENT → GATE → EXECUTE → REACT pipeline.
       // They run after the main relay (EXECUTE) and must be non-blocking.
 
-      // REACT: gift-cashback-latency 01 — tap → sender-sees-result, queued path.
+      // REACT: tap → sender-sees-result, queued path.
       // Only the sender-targeted `lucky:result` (not `lucky:no-draw` /
       // `lucky:room-result`), only when THIS instance actually emitted it
       // (fan-out claim winner, sender had live sockets). The emitting instance
@@ -294,7 +288,7 @@ export class EventRouter {
         observeLuckyResultLatency("queued", event.payload);
       }
 
-      // REACT: sync socket.data.user when VIP status changes
+      // REACT
       if (
         result.delivered &&
         event.event === RELAY_EVENTS.vip.VIP_UPDATED &&
@@ -339,7 +333,6 @@ export class EventRouter {
         this.syncUserXp(event.user_id, event.payload);
       }
 
-      // Post-relay side-effect: update in-memory user data on profile change
       if (
         event.event === RELAY_EVENTS.user.PROFILE_UPDATED &&
         event.user_id !== null
@@ -358,7 +351,7 @@ export class EventRouter {
         );
       }
 
-      // REACT: Force-disconnect all user sockets, fleet-wide (account-bans 18). The
+      // REACT: Force-disconnect all user sockets, fleet-wide. The
       // adapter path reaches every instance, so only the fan-out claim winner runs it —
       // a second instance would emit auth:force_disconnect twice.
       if (
@@ -372,7 +365,7 @@ export class EventRouter {
         );
       }
 
-      // REACT: re-check kick (account-bans 18) — fleet-wide disconnect, no emit, seat grace kept.
+      // REACT: re-check kick — fleet-wide disconnect, no emit, seat grace kept.
       if (
         shouldEmit &&
         event.event === RELAY_EVENTS.auth.RECHECK_DISCONNECT &&
@@ -381,7 +374,6 @@ export class EventRouter {
         await this.recheckDisconnectUser(event.user_id);
       }
 
-      // Post-relay side-effect: sync room settings (seatCount) to RoomState
       if (
         result.delivered &&
         event.event === RELAY_EVENTS.room.ROOM_UPDATED &&
@@ -435,7 +427,7 @@ export class EventRouter {
         this.applyRoomBlock(event);
       }
 
-      // REACT: room-role-badge — keep seat/participant rank badges current
+      // REACT: keep seat/participant rank badges current
       // when membership changes mid-session. Room-broadcast copies only
       // (event.room_id set); the user-targeted duplicates carry no room.
       if (event.room_id !== null) {
@@ -448,7 +440,7 @@ export class EventRouter {
         this.mirrorRoomUnblock(event.payload, eventVersionMs(event.timestamp));
       }
 
-      // REACT: gift-authority-tick-fanout 09 — catalog changed, refresh this
+      // REACT: catalog changed, refresh this
       // instance's cache immediately instead of waiting for the next TTL
       // tick. No user/room to relay to (payload is `{updated_at}` only), so
       // this is the entire handling of the event on this instance.
@@ -464,7 +456,7 @@ export class EventRouter {
       if (shouldEmit && fanoutClaimKey !== null) {
         void releaseClaim(this.redis, fanoutClaimKey);
       }
-      // gift-cashback-latency 08: same for the lucky shown-once claim — a
+      // same for the lucky shown-once claim — a
       // redelivered (or inline) copy must not be dropped as a duplicate of an
       // emit that never happened.
       if (luckyShownKey !== null) {
@@ -479,7 +471,7 @@ export class EventRouter {
         "Failed to route event",
       );
 
-      // RL-014 FIX: Count failed events so they're visible in Prometheus
+      // Count failed events so they're visible in Prometheus
       metrics.laravelEventsReceived.inc({
         event_type: event.event,
         delivered: "error",
@@ -495,9 +487,6 @@ export class EventRouter {
     }
   }
 
-  /**
-   * Determine routing target from event
-   */
   private determineTarget(event: LaravelEvent): EventTarget {
     const { user_id, room_id } = event;
 
@@ -526,9 +515,6 @@ export class EventRouter {
     return { type: "broadcast" };
   }
 
-  /**
-   * Emit event to all sockets belonging to a user
-   */
   private async emitToUser(
     userId: number,
     event: string,
@@ -552,9 +538,8 @@ export class EventRouter {
   }
 
   /**
-   * Emit event to all sockets in a room.
    * The Redis adapter delivers fleet-wide, which is why route() lets only the
-   * fan-out-claim winner call this (aws-production 22). Local room count is
+   * fan-out-claim winner call this. Local room count is
    * informational only (not a delivery gate).
    */
   private emitToRoom(
@@ -569,7 +554,6 @@ export class EventRouter {
   }
 
   /**
-   * Broadcast event to all connected sockets.
    * io.emit() broadcasts to all instances via Redis adapter.
    * targetCount reflects local sockets only (informational).
    */
@@ -581,9 +565,6 @@ export class EventRouter {
   }
 
 
-  /**
-   * Persist + fan out fresh XP from a balance.updated push. Fire-and-forget.
-   */
   private syncUserXp(userId: number, payload: Record<string, unknown>): void {
     const xp = extractXp(payload);
     if (!xp) return;
@@ -602,12 +583,6 @@ export class EventRouter {
     });
   }
 
-  /**
-   * Sync user profile data across all in-memory stores and broadcast to rooms.
-   * Called as a post-relay side-effect for `user.profile.updated` events.
-   *
-   * A-2 FIX: Delegates to shared syncUserProfileInMemory() utility (DRY with user.handler.ts)
-   */
   private syncUserProfile(
     userId: number,
     payload: Record<string, unknown>,
@@ -643,7 +618,6 @@ export class EventRouter {
   }
 
   /**
-   * Sync room settings to RoomState when room.updated relay contains max_seats.
    * Keeps MSAB's seat validation in sync without requiring a new user join.
    */
   private syncRoomSettings(
@@ -703,7 +677,7 @@ export class EventRouter {
     return this.roomStateRepo!
       .get(roomId)
       .then(async (state) => {
-        // room-battery-perf/05: even when the value is unchanged, stamp the
+        // even when the value is unchanged, stamp the
         // source so a pending "default" (no join yet) can no longer be
         // claimed by a joiner's payload once Laravel has spoken.
         if (!state || (state.seatCount === maxSeats && state.seatCountSource === "laravel")) return;
@@ -717,7 +691,7 @@ export class EventRouter {
           "Room seatCount synced from room.updated",
         );
 
-        // room-seat-caps/02: shrink only — evict displaced occupants. Grow
+        // shrink only — evict displaced occupants. Grow
         // (maxSeats > previousSeatCount) never evicts, never emits.
         if (this.roomManager && maxSeats < previousSeatCount) {
           this.evictShrunkSeats(roomId, maxSeats);
@@ -752,7 +726,7 @@ export class EventRouter {
    */
   private writeRevocationKey(userId: number, revokedAt: number): void {
     const key = `auth:user_revoked:${userId}`;
-    const ttl = config.JWT_MAX_AGE_SECONDS; // 24h — matches JWT lifetime (F-56)
+    const ttl = config.JWT_MAX_AGE_SECONDS; // 24h — matches JWT lifetime
 
     // A missing/garbage `revoked_at` used to be stringified straight into Redis
     // ("undefined"/"NaN"), which `jwtValidator` then compares numerically
@@ -797,7 +771,7 @@ export class EventRouter {
   }
 
   /**
-   * ADR 0017 / room-blocks 03: write the Redis block-gate mirror from a
+   * ADR 0017: write the Redis block-gate mirror from a
    * `room.member_removed` fanout payload. `remaining_seconds` null/absent
    * (permanent flag set) writes with no TTL; otherwise `EX remaining_seconds`
    * so the key self-expires with no cleanup action.
@@ -864,7 +838,7 @@ export class EventRouter {
           return;
         }
 
-        // Unified kick path (ADR 0017, room-blocks/02) — ejection machinery
+        // Unified kick path (ADR 0017) — ejection machinery
         // previously in the retired `room:kick` socket handler, now driven by
         // this fanout ingest. Fire-and-forget: the client also self-ejects
         // (leaveRoom + navigate) on room.member_removed, so a failed/slow
@@ -893,7 +867,7 @@ export class EventRouter {
   }
 
   /**
-   * ADR 0017 / room-blocks 03: delete the Redis block-gate mirror from a
+   * ADR 0017: delete the Redis block-gate mirror from a
    * `room.user_unblocked` fanout payload.
    */
   private mirrorRoomUnblock(
@@ -947,7 +921,7 @@ export class EventRouter {
   }
 
   /**
-   * ADR 0017 / room-blocks 02: run the ejection machinery (seat clear,
+   * ADR 0017: run the ejection machinery (seat clear,
    * force socket.leave, participant count + Laravel status update) for a
    * user just blocked via the unified kick path. No-ops when the optional
    * ejection deps weren't supplied (e.g. unit tests constructing EventRouter
@@ -968,7 +942,7 @@ export class EventRouter {
         statusCoalescer: this.statusCoalescer,
         userRoomRepository: this.userRoomRepository,
         logger: this.logger,
-        // dj-talk-over/02: producer + music-mutex cleanup on kick — no-ops
+        // producer + music-mutex cleanup on kick — no-ops
         // if roomManager wasn't supplied (mirrors the eviction-deps pattern).
         redis: this.redis,
         cascadeRelay: this.roomManager?.getCascadeRelay() ?? null,
@@ -984,7 +958,7 @@ export class EventRouter {
   }
 
   /**
-   * Force kick (Account Block, Sign out everywhere), fleet-wide (account-bans 18).
+   * Force kick (Account Block, Sign out everywhere), fleet-wide.
    *
    * Wayfinder 01: the old version only touched sockets local to the consuming
    * instance, and in sqs mode exactly one instance consumes each event, so with two
@@ -1033,7 +1007,7 @@ export class EventRouter {
   }
 
   /**
-   * Re-check kick (IP / Device Block, account-bans 18): drop every socket of the user
+   * Re-check kick (IP / Device Block): drop every socket of the user
    * fleet-wide with no client emit and no seat clear. The ordinary disconnect path
    * then reserves a seated user's slot for the normal grace, so an innocent account
    * on the blocked IP or device reconnects — Laravel re-checks it on the MSAB token
@@ -1069,7 +1043,7 @@ export class EventRouter {
         for (const seatIndex of cleared) {
           this.io.to(roomId).emit("seat:cleared", { seatIndex, userId });
         }
-        // lucky-number/03: a vacated Seat can never win — drop the pick. finalizeLeave
+        // a vacated Seat can never win — drop the pick. finalizeLeave
         // only drops it when it clears the seat itself, and it finds none left (REACT).
         void dropLuckyNumberPick(this.redis, roomId, String(userId));
       }

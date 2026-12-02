@@ -1,7 +1,6 @@
 /**
  * User Room Repository - Redis-backed userId → roomId tracking
  *
- * Extracted from UserSocketRepository (RL-015 SRP fix).
  * Tracks which room a user is currently in, used by the "Track" feature.
  */
 import type { Redis } from "ioredis";
@@ -20,8 +19,6 @@ export class UserRoomRepository {
   ) {}
 
   /**
-   * Set user's current room
-   * Called when user joins a room
    * Uses TTL to auto-expire in case disconnect doesn't fire (abnormal disconnect)
    */
   async setUserRoom(userId: number, roomId: string): Promise<boolean> {
@@ -38,10 +35,6 @@ export class UserRoomRepository {
     }
   }
 
-  /**
-   * Clear user's current room
-   * Called when user leaves a room or disconnects
-   */
   async clearUserRoom(userId: number): Promise<boolean> {
     try {
       const key = USER_ROOM_KEY(userId);
@@ -55,10 +48,6 @@ export class UserRoomRepository {
     }
   }
 
-  /**
-   * Get user's current room
-   * Returns null if user is not in any room
-   */
   async getUserRoom(userId: number): Promise<string | null> {
     try {
       const key = USER_ROOM_KEY(userId);

@@ -1,5 +1,5 @@
 /**
- * F-67: Revocation backfill poller.
+ * Revocation backfill poller.
  *
  * The primary revocation path is real-time SNS (Laravel → MSAB → local Redis
  * `auth:user_revoked:{userId}`), but it is fire-and-forget: if this instance

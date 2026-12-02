@@ -8,13 +8,11 @@
  * Published to `flylive:msab:events` channel
  */
 export interface LaravelEvent {
-  /** Event type (e.g., "balance.updated", "badge.earned") */
   event: string;
   /** Target user ID for private events (null for room/broadcast) */
   user_id: number | null;
   /** Target room ID for room events (null for user/broadcast) */
   room_id: number | null;
-  /** Event-specific payload data */
   payload: Record<string, unknown>;
   /**
    * ISO 8601 timestamp, stamped by the SENDER (RealtimeTransport.php).
@@ -33,18 +31,12 @@ export interface LaravelEvent {
   correlation_id: string;
 }
 
-/**
- * Routing target for an event
- */
 export type EventTarget =
   | { type: "user"; userId: number }
   | { type: "room"; roomId: string }
   | { type: "user_in_room"; userId: number; roomId: string }
   | { type: "broadcast" };
 
-/**
- * Result of routing an event
- */
 export interface EventRoutingResult {
   delivered: boolean;
   targetCount: number;
@@ -94,7 +86,7 @@ export const RELAY_EVENTS = {
     ROOM_INVITATION_DECLINED: "room.invitation_declined",
     ROOM_JOIN_REQUEST_CANCELLED: "room.join_request_cancelled",
     ROOM_USER_UNBLOCKED: "room.user_unblocked",
-    // realtime-13 (L2): admin "End Live". NOT pure pass-through — EventRouter
+    // admin "End Live". NOT pure pass-through — EventRouter
     // intercepts and, if this instance hosts the room's cluster, force-closes
     // it (real teardown + is_live:false/ended_at flush). Laravel reconciles the
     // DB independently, so a non-hosting instance safely no-ops.
@@ -162,10 +154,10 @@ export const RELAY_EVENTS = {
     REVOKE_TOKENS: "auth.revoke_tokens",
     FORCE_DISCONNECT: "auth.force_disconnect",
     /**
-     * account-bans 18: the re-check kick for accounts seen on a newly blocked IP or
+     * the re-check kick for accounts seen on a newly blocked IP or
      * device. Drops their sockets fleet-wide with NO client emit and the normal
      * seat grace, so an innocent reconnects (and is re-checked by Laravel) and keeps
-     * their seat. Laravel ticket 17 sends this exact literal — both sides pin it.
+     * their seat. Laravel sends this exact literal — both sides pin it.
      * Deliberately not a flag on FORCE_DISCONNECT: an older MSAB would ignore the
      * flag and show innocent neighbours the "account suspended" screen.
      */
@@ -206,7 +198,7 @@ export const RELAY_EVENTS = {
   },
 
   /**
-   * CP event (cp-event/11): realtime HINTS — the FE refetches via REST, so
+   * CP event: realtime HINTS — the FE refetches via REST, so
    * at-most-once delivery is fine. Payloads are defined by Laravel's
    * CpEventEmitter. Pure pass-through, generic routing:
    * - cp.pair.bound    {pair_id, partner_id}                              user_id-targeted (one emit per partner)
@@ -222,7 +214,7 @@ export const RELAY_EVENTS = {
   },
 
   /**
-   * Inbox: DM/thread realtime hints (dm-realtime-platform/02). All four DM
+   * Inbox: DM/thread realtime hints. All four DM
    * events are user-targeted (user_id envelope, recipient's private inbox).
    * These are Realtime Hints only (ADR 0021) — the FE still fetches/reconciles
    * via REST; MSAB is pure pass-through, no processing.
@@ -233,7 +225,7 @@ export const RELAY_EVENTS = {
     DM_THREAD_REQUEST: "dm.thread.request",
     DM_THREAD_ACCEPTED: "dm.thread.accepted",
     /**
-     * Read receipts (dm-realtime-platform/08): thread-level seen watermark
+     * Read receipts: thread-level seen watermark
      * advanced. User_id-targeted at the peer (not the reader). Realtime
      * Hint only — thread/message fetch payloads carry the watermark too.
      */
@@ -254,11 +246,6 @@ export const RELAY_EVENTS = {
 /**
  * Runtime Set for O(1) event allowlist lookup.
  * Used by EventRouter to gate relay — unknown events are rejected.
- *
- * Adding a new event:
- * 1. Add to RELAY_EVENTS.<domain> above
- * 2. KNOWN_EVENT_SET auto-populates from RELAY_EVENTS
- * 3. Document the group with a JSDoc block above it (payloads + targeting)
  */
 export const KNOWN_EVENT_SET: ReadonlySet<string> = new Set(
   Object.values(RELAY_EVENTS).flatMap((group) => Object.values(group)),

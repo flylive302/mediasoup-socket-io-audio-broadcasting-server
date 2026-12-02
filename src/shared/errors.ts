@@ -1,8 +1,4 @@
-/**
- * Shared error message constants for consistent error responses
- */
 export const Errors = {
-  // General
   INVALID_PAYLOAD: "Invalid payload",
   INTERNAL_ERROR: "Internal server error",
   NOT_AUTHORIZED: "Not authorized",
@@ -14,20 +10,19 @@ export const Errors = {
   // ships with the accepted subset.
   NO_RECIPIENTS_SEATED: "No recipients seated",
 
-  // Room
   NOT_IN_ROOM: "Not in room",
   ROOM_NOT_FOUND: "Room not found",
   ROOM_CLOSED: "Room is closed",
   MUSIC_ALREADY_PLAYING: "Music is already playing in this room",
   KICK_FAILED: "Failed to kick user",
   /**
-   * Machine-readable code (not a display message) — ADR 0017 / room-blocks
-   * 03. FE maps this to the same "blocked for another X" feedback used by
+   * Machine-readable code (not a display message) — ADR 0017.
+   * FE maps this to the same "blocked for another X" feedback used by
    * the HTTP join gate's `user_blocked` error code.
    */
   ROOM_BLOCKED: "room_blocked",
   /**
-   * Machine-readable — keep-watching 20 / room-pin-owner-mismatch. Raised
+   * Machine-readable. Raised
    * when this instance lost the CAS claim for the room and cascade is off,
    * i.e. the joiner was routed here during an owner hand-over (instance
    * refresh). Transient by construction: the owner asserts the pin on its
@@ -35,25 +30,24 @@ export const Errors = {
    */
   ROOM_HANDOVER: "room_handover",
 
-  // Lucky Number (lucky-number/01) — machine-readable, FE maps to copy
+  // Lucky Number — machine-readable, FE maps to copy
   LUCKY_NUMBER_DISABLED: "lucky_number_disabled",
   LUCKY_NUMBER_ROUND_LIVE: "lucky_number_round_live",
   LUCKY_NUMBER_COOLDOWN: "lucky_number_cooldown",
   LUCKY_NUMBER_NOT_ENOUGH_SEATS: "lucky_number_not_enough_seats",
   LUCKY_NUMBER_STATE_UNAVAILABLE: "lucky_number_state_unavailable",
-  /** No live round, or `roundId` names a round that is not the live one (lucky-number/02). */
+  /** No live round, or `roundId` names a round that is not the live one. */
   LUCKY_NUMBER_NO_ROUND: "lucky_number_no_round",
-  /** The round's `endsAt` has passed; the result is being resolved (lucky-number/02). */
+  /** The round's `endsAt` has passed; the result is being resolved. */
   LUCKY_NUMBER_ROUND_OVER: "lucky_number_round_over",
 
-  // Room Video (room-video-player/02) — machine-readable, FE maps to copy
+  // Room Video — machine-readable, FE maps to copy
   VIDEO_PLAYER_DISABLED: "video_player_disabled",
   /** `source.kind='url'` failed the https / ≤ 2048-char rule. */
   VIDEO_SOURCE_INVALID: "video_source_invalid",
   /** The media slot is held by another user; ack `data: { heldBy, userId }`. */
   MEDIA_SLOT_BUSY: "media_slot_busy",
 
-  // Seat
   SEAT_TAKEN: "Seat is already taken",
   SEAT_LOCKED: "Seat is locked",
   SEAT_NOT_LOCKED: "Seat is not locked",
@@ -66,14 +60,12 @@ export const Errors = {
   UNMUTE_FAILED: "Failed to unmute user",
   VIP_PROTECTED: "User is VIP protected",
 
-  // Invite
   INVITE_CREATE_FAILED: "Failed to create invite",
   INVITE_PENDING: "Invite already pending for this seat",
   NO_INVITE: "No pending invite found",
   CANNOT_INVITE_SELF: "Cannot invite yourself",
   SEAT_OCCUPIED: "Seat is already occupied",
 
-  // Media
   TRANSPORT_NOT_FOUND: "Transport not found",
   TRANSPORT_LIMIT: "Transport limit reached",
   CONSUMER_NOT_FOUND: "Consumer not found",
@@ -81,7 +73,6 @@ export const Errors = {
   NOT_PRODUCER_OWNER: "Not your producer",
   CANNOT_CONSUME: "Cannot consume",
 
-  // Auth
   ORIGIN_NOT_ALLOWED: "Origin not allowed",
   AUTH_REQUIRED: "Authentication required",
   INVALID_CREDENTIALS: "Invalid credentials",

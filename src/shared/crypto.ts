@@ -1,7 +1,3 @@
-/**
- * Shared cryptographic utilities
- * Consolidates correlation ID generation and token hashing
- */
 import { randomBytes, createHash } from "node:crypto";
 
 /**

@@ -11,14 +11,10 @@
  * So verifiers accept the current value plus any `*_PREVIOUS` values for the
  * duration of a rotation. Outside a rotation the previous list is empty and
  * behaviour is identical to a single-value check.
- *
- * See docs/issues/secrets-repo-cleanup/01b-coordinated-rotation-runbook.md
  */
 import { timingSafeEqual } from "node:crypto";
 
 /**
- * Timing-safe equality for two secrets.
- *
  * `timingSafeEqual` throws when the buffers differ in length, so the length
  * check has to come first — which does leak length. That is acceptable here
  * (these are fixed-length generated secrets) and is what the previous `!==`
@@ -32,8 +28,6 @@ function secretEquals(a: string, b: string): boolean {
 }
 
 /**
- * Does `presented` match the current key or any rotation-overlap key?
- *
  * Empty candidates are dropped: an unset key must never authorise a request
  * that presents an empty header. Returns false when no candidate is
  * configured at all.

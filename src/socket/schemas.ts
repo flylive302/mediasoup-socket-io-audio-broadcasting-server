@@ -5,25 +5,15 @@ import {
 } from "@src/domains/lucky-number/lucky-number.random.js";
 import { config } from "@src/config/index.js";
 
-// Reusable validators
 // roomId accepts both numeric IDs ("1", "42") and UUIDs for flexibility with Laravel backend
 const roomIdSchema = z.string().min(1);
 
-// ─────────────────────────────────────────────────────────────────
-// Mediasoup Parameter Schemas
-// ─────────────────────────────────────────────────────────────────
-
-/**
- * DTLS fingerprint schema
- * Used in DTLS handshake for secure connections
- */
 const dtlsFingerprintSchema = z.object({
   algorithm: z.string(),
   value: z.string(),
 });
 
 /**
- * DTLS parameters for WebRTC transport connection
  * https://mediasoup.org/documentation/v3/mediasoup/api/#DtlsParameters
  */
 const dtlsParametersSchema = z.object({
@@ -31,9 +21,6 @@ const dtlsParametersSchema = z.object({
   fingerprints: z.array(dtlsFingerprintSchema),
 });
 
-/**
- * RTP codec parameters
- */
 const rtpCodecParametersSchema = z.object({
   mimeType: z.string(),
   payloadType: z.number().int(),
@@ -46,9 +33,6 @@ const rtpCodecParametersSchema = z.object({
   })).optional(),
 });
 
-/**
- * RTP header extension
- */
 const rtpHeaderExtensionSchema = z.object({
   uri: z.string(),
   id: z.number().int(),
@@ -56,9 +40,6 @@ const rtpHeaderExtensionSchema = z.object({
   parameters: z.record(z.unknown()).optional(),
 });
 
-/**
- * RTP encoding parameters
- */
 const rtpEncodingParameterSchema = z.object({
   ssrc: z.number().int().optional(),
   rid: z.string().optional(),
@@ -70,9 +51,6 @@ const rtpEncodingParameterSchema = z.object({
   maxBitrate: z.number().int().optional(),
 });
 
-/**
- * RTCP parameters
- */
 const rtcpParametersSchema = z.object({
   cname: z.string().optional(),
   reducedSize: z.boolean().optional(),
@@ -80,7 +58,6 @@ const rtcpParametersSchema = z.object({
 });
 
 /**
- * RTP parameters for producing media
  * https://mediasoup.org/documentation/v3/mediasoup/api/#RtpParameters
  */
 const rtpParametersSchema = z.object({
@@ -91,9 +68,6 @@ const rtpParametersSchema = z.object({
   rtcp: rtcpParametersSchema.optional(),
 });
 
-/**
- * RTP codec capability
- */
 const rtpCodecCapabilitySchema = z.object({
   kind: z.enum(["audio", "video"]),
   mimeType: z.string(),
@@ -107,9 +81,6 @@ const rtpCodecCapabilitySchema = z.object({
   })).optional(),
 });
 
-/**
- * RTP header extension capability
- */
 const rtpHeaderExtensionCapabilitySchema = z.object({
   kind: z.enum(["audio", "video"]),
   uri: z.string(),
@@ -119,17 +90,12 @@ const rtpHeaderExtensionCapabilitySchema = z.object({
 });
 
 /**
- * RTP capabilities for consuming media
  * https://mediasoup.org/documentation/v3/mediasoup/api/#RtpCapabilities
  */
 const rtpCapabilitiesSchema = z.object({
   codecs: z.array(rtpCodecCapabilitySchema),
   headerExtensions: z.array(rtpHeaderExtensionCapabilitySchema).optional(),
 });
-
-// ─────────────────────────────────────────────────────────────────
-// Transport Schemas
-// ─────────────────────────────────────────────────────────────────
 
 export const transportCreateSchema = z.object({
   type: z.enum(["producer", "consumer"]),
@@ -142,7 +108,7 @@ export const transportConnectSchema = z.object({
   dtlsParameters: dtlsParametersSchema,
 });
 
-// msab-load-stability 10: client-driven ICE restart for transport recovery.
+// client-driven ICE restart for transport recovery.
 export const transportRestartIceSchema = z.object({
   roomId: roomIdSchema,
   transportId: z.string().uuid(),
@@ -151,7 +117,7 @@ export const transportRestartIceSchema = z.object({
 export const audioProduceSchema = z.object({
   roomId: roomIdSchema,
   transportId: z.string().uuid(),
-  kind: z.enum(["audio"]), // Only audio supported
+  kind: z.enum(["audio"]),
   rtpParameters: rtpParametersSchema,
   // dj-talk-over/01: purpose tag so mic + music coexist as separate producers
   // per client. Compat: a produce without `source` (pre-feature clients)
@@ -166,15 +132,11 @@ export const audioConsumeSchema = z.object({
   rtpCapabilities: rtpCapabilitiesSchema,
 });
 
-// ─────────────────────────────────────────────────────────────────
-// Room Schemas
-// ─────────────────────────────────────────────────────────────────
-
 
 export const joinRoomSchema = z.object({
   roomId: roomIdSchema,
   ownerId: z.number().optional(), // Owner ID sent from frontend to verify ownership
-  // BL-008: Per-room seat count from frontend (defaults to 15 for backward compat).
+  // Per-room seat count from frontend (defaults to 15 for backward compat).
   // room-seat-caps: bound sourced from config.MAX_SEAT_COUNT (Laravel-authoritative 5–30).
   seatCount: z.number().int().min(1).max(config.MAX_SEAT_COUNT).default(15),
 });
@@ -186,25 +148,17 @@ export const leaveRoomSchema = z.object({
 // room:kick retired (ADR 0017, unified kick path) — see roomBlockSchema-style
 // duration-based blocking on the Laravel HTTP side; roomKickSchema removed.
 
-// ─────────────────────────────────────────────────────────────────
-// Chat Schemas
-// ─────────────────────────────────────────────────────────────────
-
 export const chatMessageSchema = z.object({
   roomId: roomIdSchema,
-  content: z.string().min(1).max(500), // Max length
+  content: z.string().min(1).max(500),
   type: z.enum(["text", "emoji", "sticker", "gift", "system"]).default("text"),
 });
 
-// ─────────────────────────────────────────────────────────────────
-// Gift Schemas
-// ─────────────────────────────────────────────────────────────────
-
-// lucky-burst-draw 08/04: `gift:send` is the single burst wire event.
+// `gift:send` is the single burst wire event.
 // New FE clients send `recipientIds[]` (one burst = one event, N recipients).
 // Stale/legacy FE bundles keep sending the old scalar `recipientId` shape
-// indefinitely — MSAB normalizes it to a burst-of-1 at the edge (ticket 03/04
-// resolution: legacy shim kept forever, no removal date). Exactly one of the
+// indefinitely — MSAB normalizes it to a burst-of-1 at the edge
+// (legacy shim kept forever, no removal date). Exactly one of the
 // two must be present. recipientIds bounded by the room seat cap (30) — a
 // burst can never exceed the number of seats a room can physically have.
 export const sendGiftSchema = z
@@ -230,10 +184,6 @@ export const prepareGiftSchema = z.object({
   recipientId: z.number().int().positive(),
 });
 
-// ─────────────────────────────────────────────────────────────────
-// Consumer Schemas
-// ─────────────────────────────────────────────────────────────────
-
 export const consumerResumeSchema = z.object({
   roomId: roomIdSchema,
   consumerId: z.string().uuid(),
@@ -243,10 +193,6 @@ export const selfMuteSchema = z.object({
   roomId: roomIdSchema,
   producerId: z.string().uuid(),
 });
-
-// ─────────────────────────────────────────────────────────────────
-// Seat Management Schemas
-// ─────────────────────────────────────────────────────────────────
 
 export const seatTakeSchema = z.object({
   roomId: roomIdSchema,
@@ -298,21 +244,17 @@ export const seatReactionSchema = z.object({
   code: z.string().regex(/^[0-9a-f]{4,8}(-[0-9a-f]{4,8})*$/, "Invalid reaction code"),
 });
 
-// Lucky Number — owner/admin starts a round (lucky-number/01)
+// Lucky Number — owner/admin starts a round
 export const luckyNumberStartSchema = z.object({
   roomId: roomIdSchema,
 });
 
-// Lucky Number — seated user picks 1–9 while a round is live (lucky-number/02)
+// Lucky Number — seated user picks 1–9 while a round is live
 export const luckyNumberPickSchema = z.object({
   roomId: roomIdSchema,
   roundId: z.string().uuid(),
   number: z.number().int().min(LUCKY_NUMBER_MIN).max(LUCKY_NUMBER_MAX),
 });
-
-// ─────────────────────────────────────────────────────────────────
-// User Schemas
-// ─────────────────────────────────────────────────────────────────
 
 export const getUserRoomSchema = z.object({
   userId: z.number(),
@@ -324,10 +266,10 @@ export const getUserRoomSchema = z.object({
  * Visual/identity fields plus XP (updated via balance.updated) are accepted;
  * private balance fields (coins, diamonds) are excluded.
  *
- * platform-security 04: the string fields carry explicit maximums. They were
+ * the string fields carry explicit maximums. They were
  * bounded only because the frontend echoes Laravel-validated values — a
  * modified client emitting directly was unconstrained by the server's own
- * schema (the same threat model as ticket 01).
+ * schema.
  *
  * ⚠️ `signature` is capped at 255, NOT the 100 used by
  * `UpdateUserProfileRequest`. Laravel's own bounds are inconsistent:
@@ -361,10 +303,6 @@ export const profileSyncSchema = z.object({
   }),
 });
 
-// ─────────────────────────────────────────────────────────────────
-// Audio Player Schemas
-// ─────────────────────────────────────────────────────────────────
-
 export const audioPlayerPlaySchema = z.object({
   roomId: roomIdSchema,
   title: z.string().min(1).max(200),
@@ -388,7 +326,7 @@ export const audioPlayerStopSchema = z.object({
   roomId: roomIdSchema,
 });
 
-// music-dj-queue/05: cancel a waiting-queue spot. Removing yourself is always
+// cancel a waiting-queue spot. Removing yourself is always
 // allowed, so the handler adds no GATE beyond this schema + the in-room check.
 export const audioPlayerLeaveQueueSchema = z.object({
   roomId: roomIdSchema,
@@ -401,7 +339,7 @@ export const audioPlayerStateUpdateSchema = z.object({
 });
 
 // ─────────────────────────────────────────────────────────────────
-// Video Player Schemas (room-video-player/02)
+// Video Player Schemas
 // Structure only. Semantic URL rules (https, length) are a handler GATE that
 // runs AFTER the feature-flag gate, so a flag-off box answers
 // VIDEO_PLAYER_DISABLED rather than INVALID_PAYLOAD for a well-formed request.
@@ -430,7 +368,7 @@ export const videoPlayerPlaySchema = z.object({
   durationSec: z.number().finite().positive().optional(),
 });
 
-// room-video-player/03: the owner's force-take carries the same Source as play.
+// the owner's force-take carries the same Source as play.
 export const videoPlayerTakeoverSchema = videoPlayerPlaySchema;
 
 export const videoPlayerPositionSchema = z.object({
@@ -449,7 +387,7 @@ export const videoPlayerRoomOnlySchema = z.object({
 });
 
 // ─────────────────────────────────────────────────────────────────
-// DM Typing Indicator Schemas (dm-realtime-platform/04)
+// DM Typing Indicator Schemas
 // Ephemeral client→MSAB→peer relay; no persistence, no backend involvement.
 // ─────────────────────────────────────────────────────────────────
 
@@ -471,7 +409,7 @@ export const dmTypingSchema = z.object({
 });
 
 // ─────────────────────────────────────────────────────────────────
-// DM Presence Schemas (dm-realtime-platform/07)
+// DM Presence Schemas
 // Inbox-scoped online/offline subscription — never global (ADR 0021).
 // Cap enforced again inside the handler (config.PRESENCE_SUBSCRIBE_MAX) since
 // the numeric cap is runtime-configurable; the schema bounds array shape only.

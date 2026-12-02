@@ -35,8 +35,6 @@ import type { Socket, Server, Namespace } from "socket.io";
 import type { CascadeRelay } from "@src/domains/cascade/cascade-relay.js";
 import { reactError } from "./react-error.js";
 
-// ─── Relay Helper ───────────────────────────────────────────────
-
 function relayCrossRegion(
   cascadeRelay: CascadeRelay | null,
   roomId: string,
@@ -49,8 +47,6 @@ function relayCrossRegion(
     });
   }
 }
-
-// ─── Public API ─────────────────────────────────────────────────
 
 /**
  * Emit to all users in a room EXCEPT the sender, plus relay cross-region.

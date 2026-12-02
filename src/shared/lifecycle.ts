@@ -1,5 +1,5 @@
 /**
- * Domain Lifecycle Interface (LT-5)
+ * Domain Lifecycle Interface
  *
  * Domains that need cleanup on socket disconnect implement this interface.
  * The disconnect handler iterates registered lifecycle hooks instead of

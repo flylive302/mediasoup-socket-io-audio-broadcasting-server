@@ -20,7 +20,7 @@ export interface GiftTransaction {
 }
 
 /**
- * gift-batch-503 04: Laravel ran out of its per-request time budget before
+ * Laravel ran out of its per-request time budget before
  * this tap's group was opened. Nothing was booked for it. NOT terminal — the
  * buffer re-queues the tap whole (no gift:error, no ledger settle). Mirrors
  * `GiftBatchProcessor::CODE_RETRY`.
@@ -53,7 +53,7 @@ export interface BatchProcessingResult {
     sender_socket_id?: string; // Internal use for notifying sender
   }>;
   /**
-   * Epic B ticket 06: per-group authoritative sender balance snapshots,
+   * per-group authoritative sender balance snapshots,
    * shaped exactly like the `balance.updated` event payload. Optional so a
    * not-yet-upgraded Laravel response stays valid.
    */
@@ -68,7 +68,7 @@ export interface BatchProcessingResult {
      * applied; see batchSnapshot.ts.
      */
     version?: number;
-    /** 06: true when every id in the group was a replay of an earlier booking. */
+    /** true when every id in the group was a replay of an earlier booking. */
     already_booked?: boolean;
   }>;
   /**
@@ -83,7 +83,7 @@ export interface BatchProcessingResult {
     version?: number;
   }>;
   /**
-   * gift-backlog-and-lag 03: true when Laravel's `GIFT_LUCKY_INLINE` flag is
+   * true when Laravel's `GIFT_LUCKY_INLINE` flag is
    * on and the batch commit inlined the lucky result below instead of
    * relying on the queued `lucky:*` relay via event-router.ts. The backend
    * env var is the single switch — MSAB carries no flag of its own and
@@ -95,13 +95,13 @@ export interface BatchProcessingResult {
 }
 
 /**
- * gift-backlog-and-lag 03: one lucky-draw outcome for one gift group in the
+ * one lucky-draw outcome for one gift group in the
  * batch, carried inline in the HTTP response instead of arriving later via
  * the queued `lucky:*` Laravel events routed by event-router.ts. `sender` is
  * the exact payload the client already receives as `lucky:result` (kind
  * "result") or `lucky:no-draw` (kind "no-draw"); `room` is the exact
  * `lucky:room-result` payload, or null for a no-draw (nothing to show the
- * room). See docs/issues/gift-backlog-and-lag/03-lucky-result-inline-in-batch-response.md.
+ * room).
  */
 export interface LuckyInlineEntry {
   transaction_ids: string[];
@@ -113,7 +113,7 @@ export interface LuckyInlineEntry {
 }
 
 /**
- * gift-cashback-latency 01: `tapped_at` rides on the `lucky:result`,
+ * `tapped_at` rides on the `lucky:result`,
  * `lucky:no-draw` and `lucky:room-result` payloads (inline `sender` / `room`
  * above and the queued relay alike). Epoch ms of the earliest tap's accept
  * time in the burst, minted by MSAB's own gift gate. ABSENT when Laravel does
@@ -136,11 +136,11 @@ export interface RoomStatusUpdate {
   hosting_region?: string | null; // AWS region hosting this room (e.g., "ap-south-1")
   hosting_ip?: string | null; // Public IP of the MSAB instance hosting this room
   hosting_port?: number | null; // HTTPS port of the MSAB instance (for internal API)
-  mode?: "interactive" | "broadcast"; // realtime-08: interactive↔broadcast tier. Absent = "leave unchanged" on the Laravel side.
+  mode?: "interactive" | "broadcast"; // interactive↔broadcast tier. Absent = "leave unchanged" on the Laravel side.
 }
 
 /**
- * Honest counts from one drain re-pin batch (aws-production/20).
+ * Honest counts from one drain re-pin batch.
  * `unplaced` = rooms Laravel found no healthy target for (pin kept);
  * `remaining` = rooms still pinned to this instance after the batch.
  */
@@ -151,10 +151,6 @@ export interface RepinBatchResult {
   held: number;
 }
 
-/**
- * Cascade info returned by Laravel for cross-region room routing.
- * Used by edge instances to discover and connect to the origin instance.
- */
 export interface CascadeInfo {
   hosting_region: string | null;
   hosting_ip: string | null;

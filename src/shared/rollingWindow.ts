@@ -1,5 +1,5 @@
 /**
- * gift-authority-tick-fanout 01: a small bucketed counter for per-socket
+ * a small bucketed counter for per-socket
  * burst-intensity metrics (giftsLast60s, inboundMsgsPerSec).
  *
  * Bucketed into 1-second slots, capped at `maxSlots` (default 60) so memory

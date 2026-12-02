@@ -8,7 +8,6 @@ import type { Redis } from "ioredis";
 import type { Logger } from "@src/infrastructure/logger.js";
 import { recordRedisDegradation } from "@src/shared/redis-degradation.js";
 
-// Redis key patterns
 const USER_SOCKETS_KEY = (userId: number) => `user:${userId}:sockets`;
 
 // TTL for socket entries (24 hours - cleanup for stale entries)
@@ -29,14 +28,10 @@ export class UserSocketRepository {
     private readonly logger: Logger,
   ) {}
 
-  /**
-   * Register a socket for a user
-   * Called when socket connects and authenticates
-   */
   async registerSocket(userId: number, socketId: string): Promise<boolean> {
     try {
       const key = USER_SOCKETS_KEY(userId);
-      // PERF-004 FIX: Pipeline SADD + EXPIRE in single round-trip
+      // Pipeline SADD + EXPIRE in single round-trip
       await this.redis
         .multi()
         .sadd(key, socketId)
@@ -52,10 +47,6 @@ export class UserSocketRepository {
     }
   }
 
-  /**
-   * Unregister a socket for a user
-   * Called when socket disconnects
-   */
   async unregisterSocket(userId: number, socketId: string): Promise<boolean> {
     try {
       const key = USER_SOCKETS_KEY(userId);
@@ -70,10 +61,6 @@ export class UserSocketRepository {
     }
   }
 
-  /**
-   * Get all socket IDs for a user
-   * Returns empty array if user has no active sockets
-   */
   async getSocketIds(userId: number): Promise<string[]> {
     try {
       const key = USER_SOCKETS_KEY(userId);
