@@ -73,6 +73,43 @@ elif ! grep -q 'https://localhost' <<<"$cors_default" \
   violations=$((violations + 1))
 fi
 
+# Comment rule: no banners/dividers, no ticket/epic/bug-id/date tags in comments under src/ —
+# `git blame` links a line to its change. ADR refs (`ADR 0038`, `ADR-0038`) are fine.
+# scripts/comment-check.cjs reads comment text only, found by the TypeScript parser, so a
+# string, a template literal (Lua scripts) or a metric `help:` text is never judged.
+# Kept-on-purpose lines live in scripts/comment-check-exempt.txt as `path|exact substring of
+# the line` under a `# reason` line, never by line number. An entry that no longer matches
+# only warns, so removing a kept tag later never turns the check red.
+#
+# ⚠️ Known limitations of a regex check:
+#   - `some-words NN` (two digits after a space) reads as an epic ticket, so a hyphenated
+#     word before a bare number (`long-press 50 ms`) trips it. Rephrase or exempt.
+#   - `word-NN` (exactly two digits) reads as a ticket, so `top-10` trips it; one capital
+#     and a number (`P-256`) reads as a bug id — only `N-1`-style counts are let through.
+#   - Each comment line is judged alone: a tag split by a line break (`… ticket` / `02's …`)
+#     is not seen.
+#   - A bare number (`09/10`), `epic 3b`, a tag with no number, a slug that starts with a
+#     digit and another project's Sentry id with a letter-first suffix (`WEB-J8`) are not seen.
+#   - An exempt entry covers every line of its file that holds the substring.
+check_comment_hygiene() {
+  local out rc groups
+  # `&& rc=0 || rc=$?`: under `set -e` a bare failing substitution would end the script here.
+  out=$(node scripts/comment-check.cjs scripts/comment-check-exempt.txt "$@") && rc=0 || rc=$?
+  if [[ -n "$out" ]]; then
+    printf '%s\n' "$out"
+  fi
+  groups=$(printf '%s\n' "$out" | grep -c '^FAIL: ' || true)
+  # Node itself exits 1 when it cannot load or parse the script, so 1 counts as "hits"
+  # only with a FAIL line. Everything else means the scan did not finish — never green.
+  if [[ $rc -gt 1 || ( $rc -eq 1 && $groups -eq 0 ) ]]; then
+    echo "FAIL: comment check could not run (exit $rc)"
+    exit $(( rc > 1 ? rc : 2 ))
+  fi
+  violations=$((violations + groups))
+}
+
+check_comment_hygiene src
+
 if [[ $violations -gt 0 ]]; then
   echo "MSAB architecture checks failed with $violations violation group(s)."
   exit 1

@@ -1,0 +1,530 @@
+# Lines the comment check in architecture-check.sh lets through on purpose.
+# Format: <path>|<exact substring of the line>  (never a line number — lines move).
+# Put a '# reason' line above every entry.
+
+# Kept by the comment cleanup: round 1 restore: tag is the start of the next sentence
+src/api/internal.ts|that aren't yet keyed by edgeProducerId in reverseInboundByEdge. F-35:
+
+# Kept by the comment cleanup: round 1 restore: cross-file pointer and the comment it points at
+src/auth/middleware.ts|remains JWT signature + revocation + the shortened token lifetime, F-56.)
+
+# Kept by the comment cleanup: tag is the subject
+src/config/iceServers.ts|audio-pipe-observability 11 was chartered to surface: symmetric-NAT
+
+# Kept by the comment cleanup: round 1 restore: cross-file pointer and the comment it points at
+src/config/index.ts|F-56: 24h, matching the Laravel-issued JWT lifetime. Two uses: (1) the no-exp
+# Kept by the comment cleanup: referent of "the ticket cites as its floor"
+src/config/index.ts|platform-security 05: global per-socket event budget — an in-process
+# Kept by the comment cleanup: referent of "the ticket's derived FLOOR"
+src/config/index.ts|platform-security 04: maximum inbound socket message size. Socket.IO's
+# Kept by the comment cleanup: round 1 restore: the only seam between the max-message-size comment and the ping-timeout comment
+src/config/index.ts|gift-burst-ping-timeout (2026-08-22): how long the server waits for a
+# Kept by the comment cleanup: round 1 restore: date gives the measurement window of the count
+src/config/index.ts|CloudWatch (7 days to 2026-08-22) showed 2,275 "ping timeout" disconnects —
+# Kept by the comment cleanup: referent of "this epic" and "this ticket" (also on the WRONG list)
+src/config/index.ts|gift-authority-tick-fanout 03: runtime flag source (Redis hash → env →
+# Kept by the comment cleanup: round 1 restore: both lines whole so no line ends on an open paren
+src/config/index.ts|Ticket 26: SQS queue consumer for Laravel economy events (queue built by
+# Kept by the comment cleanup: round 1 restore: both lines whole so no line ends on an open paren
+src/config/index.ts|ticket 25, shape per ADR 0029). Unset = consumer disabled — the HTTP
+# Kept by the comment cleanup: referent of "until" and of the ticket numbers
+src/config/index.ts|aws-app-affinity/12: operator attestation that Room-affinity guarantees
+# Kept by the comment cleanup: referent of "until" and of the ticket numbers
+src/config/index.ts|(tickets 07 Room pinned to a healthy instance, 09 drain moves Rooms, 11
+# Kept by the comment cleanup: round 1 restore: tag names which threshold
+src/config/index.ts|mode (realtime-08 threshold), the server mixes every seated speaker into one
+# Kept by the comment cleanup: round 1 restore: tag owns "target"
+src/config/index.ts|→ ~3–5s glass-to-glass, which is the realtime-09 "~2–5s" target.
+# Kept by the comment cleanup: referent of "until" and of the ticket numbers
+src/config/index.ts|aws-app-affinity/12: the reverse direction. With cascade off, a socket
+
+# Kept by the comment cleanup: tag is the subject
+src/config/mediasoup.ts|switch. It was 0 because DTX froze the HLS amix; ticket 02
+# Kept by the comment cleanup: tag is the subject
+src/config/mediasoup.ts|(docs/issues/cost-and-speed-tuning/assets-02-dtx-repro/).
+
+# Kept by the comment cleanup: round 1 restore: tag dates "today's"
+src/domains/audio-player/audio-player.handler.ts|music-dj-queue/04: OTA compat — bundles that don't opt in get today's
+# Kept by the comment cleanup: round 1 restore: SEAT-012 is the heading of the auth-tier policy block in `seat/seat.owner.ts` (cross-file pointer)
+src/domains/audio-player/audio-player.handler.ts|permissive verifyRoomManager tier; see SEAT-012).
+# Kept by the comment cleanup: round 1 restore: tag dates "today's"
+src/domains/audio-player/audio-player.handler.ts|music-dj-queue/04: release + grant the queue head atomically. A non-holder
+# Kept by the comment cleanup: whole block byte-identical: the line that holds `{@link}` also holds "ticket-01" used as a name; the block's first tag is its definition site
+src/domains/audio-player/audio-player.handler.ts|music-dj-queue/01: fleet-wide liveness — does `userId` still have a live
+# Kept by the comment cleanup: whole block byte-identical: the line that holds `{@link}` also holds "ticket-01" used as a name; the block's first tag is its definition site
+src/domains/audio-player/audio-player.handler.ts|wrapper over {@link hasLiveSocketInRoom} (queue module) so ticket-01 call sites
+# Kept by the comment cleanup: round 1 restore: tag is the seam between two sentences
+src/domains/audio-player/audio-player.handler.ts|is awaited. music-dj-queue/05: the chain skips ghost heads and arms the timer.
+
+# Kept by the comment cleanup: round 1 restore: tag anchors "exactly as before this fix" in the `hasMusicStakeInRoom` doc (the sentence "Registers disconnect cleanup for the music player domain." came back with it, for "too" and "Both exits")
+src/domains/audio-player/audio-player.lifecycle.ts|room-music-playlist/02: an explicit `room:leave` (and the implicit room switch)
+
+# Kept by the comment cleanup: "ticket 05" is the subject of the sentence; the epic prefix in the same comment says which ticket 05
+src/domains/audio-player/audio-player.queue.ts|music-dj-queue/04: grace window for a provisional grant hold. A released slot
+# Kept by the comment cleanup: "ticket 05" is the subject of the sentence; the epic prefix in the same comment says which ticket 05
+src/domains/audio-player/audio-player.queue.ts|(their play re-SETs to the full TTL via reuse-if-mine). ticket 05 arms a timer
+# Kept by the comment cleanup: round 2 restore: tag dates "today's" in the `RELEASE_AND_GRANT_LUA` doc
+src/domains/audio-player/audio-player.queue.ts|music-dj-queue/04: release the slot and grant it to the queue head — atomically.
+# Kept by the comment cleanup: tag is the subject; the block's epic prefix is its definition site
+src/domains/audio-player/audio-player.queue.ts|music-dj-queue/04: promote the queue head iff the slot is currently free.
+# Kept by the comment cleanup: round 1 restore: tag is the seam between two sentences
+src/domains/audio-player/audio-player.queue.ts|nothing to do). room-music-playlist/05: if a Room Video holds the shared media
+# Kept by the comment cleanup: tag is the subject; the block's epic prefix is its definition site
+src/domains/audio-player/audio-player.queue.ts|stranded in a queue that nobody will ever pop. ticket 05 also fires it from the
+# Kept by the comment cleanup: tag is the only referent of "semantics"
+src/domains/audio-player/audio-player.queue.ts|music-dj-queue/01 semantics, io-first: does `userId` still have a live socket
+
+# Kept by the comment cleanup: round 2 restore: header title back whole; tag anchors "the same NOT_AUTHORIZED as before" and "the old handler never did" in the Lua doc below
+src/domains/audio-player/audio-player.redis.ts|Audio Player — playback-progress write (room-music-playlist/03).
+
+# Kept by the comment cleanup: definition site of the name the two lines above use
+src/domains/broadcast/hls-pipeline.ts|hls-pipeline — pure builders for the broadcast LL-HLS pipeline (realtime-09).
+# Kept by the comment cleanup: path anchors the proof (same path kept in `config/mediasoup.ts`, b02)
+src/domains/broadcast/hls-pipeline.ts|(docs/issues/cost-and-speed-tuning/assets-02-dtx-repro/): DTX-like sparse RTP
+# Kept by the comment cleanup: tag owns "target" and "provisioning" (same phrase kept in `config/index.ts`, b02)
+src/domains/broadcast/hls-pipeline.ts|~1s segments → ~3–5s glass-to-glass, the realtime-09 "~2–5s" target.
+# Kept by the comment cleanup: tag owns "target" and "provisioning" (same phrase kept in `config/index.ts`, b02)
+src/domains/broadcast/hls-pipeline.ts|R2/CDN object headers per file type — the contract from realtime-09 provisioning.
+
+# Kept by the comment cleanup: round 1 restore: tag names the feature in "pre-feature"
+src/domains/cascade/origin-snapshot.ts|dj-talk-over/01 compat: an origin running pre-feature code omits
+
+# Kept by the comment cleanup: first one: tag is the start of the next sentence; round 1 restore of the other three: "cancelled…" has no subject without it, and the four comments name one mechanism and read alike
+src/domains/cascade/reverse-pipe-lifecycle.ts|F-35: null while the entry is "pending" (cached before the offer
+# Kept by the comment cleanup: first one: tag is the start of the next sentence; round 1 restore of the other three: "cancelled…" has no subject without it, and the four comments name one mechanism and read alike
+src/domains/cascade/reverse-pipe-lifecycle.ts|F-35: register a PENDING cache entry before the offer round-trip so
+# Kept by the comment cleanup: first one: tag is the start of the next sentence; round 1 restore of the other three: "cancelled…" has no subject without it, and the four comments name one mechanism and read alike
+src/domains/cascade/reverse-pipe-lifecycle.ts|F-35: if the speaker disconnected during the offer await,
+# Kept by the comment cleanup: first one: tag is the start of the next sentence; round 1 restore of the other three: "cancelled…" has no subject without it, and the four comments name one mechanism and read alike
+src/domains/cascade/reverse-pipe-lifecycle.ts|F-35: cancelled during Phase 3/4.
+
+# Kept by the comment cleanup: round 1 restore: tag anchors "the previous release"
+src/domains/cascade/types.ts|room-video-player/02: the Room Video Snapshot (origin wins). Optional — an
+
+# Kept by the comment cleanup: title tag dates "byte-identical to before this epic" and "proceed as today" in the same header
+src/domains/gift/balanceSync.ts|gift-authority-tick-fanout 11 — the one place the reserved-debit ledger
+# Kept by the comment cleanup: tag is the subject of the sentence and the referent of "until then"
+src/domains/gift/balanceSync.ts|redis  → ticket 12 turns rejections real; until then identical to shadow.
+
+# Kept by the comment cleanup: block byte-identical: tags are the referents of "from … until" and the owner of "forceRefresh"; the first line says which epic
+src/domains/gift/batchSnapshot.ts|GATE (pure) — gift-authority-tick-fanout 19.
+# Kept by the comment cleanup: block byte-identical: tags are the referents of "from … until" and the owner of "forceRefresh"; the first line says which epic
+src/domains/gift/batchSnapshot.ts|Reading it from inside `balance` — as this code did from ticket 11 until
+# Kept by the comment cleanup: block byte-identical: tags are the referents of "from … until" and the owner of "forceRefresh"; the first line says which epic
+src/domains/gift/batchSnapshot.ts|ticket 19 — yields `undefined`, `toSnapshot()` returns null, and the
+# Kept by the comment cleanup: block byte-identical: tags are the referents of "from … until" and the owner of "forceRefresh"; the first line says which epic
+src/domains/gift/batchSnapshot.ts|treated as "no snapshot" and ticket 18's forceRefresh still covers it.
+
+# Kept by the comment cleanup: only place in the file that names the epic the kept "ticket 12" belongs to
+src/domains/gift/capabilities.ts|gift-authority-tick-fanout 14: capability handshake payload.
+# Kept by the comment cleanup: tag dates "today's"
+src/domains/gift/capabilities.ts|ticket 12: advertised only in `redis` mode — the gift:send ack then
+
+# Kept by the comment cleanup: header byte-identical: the title tag is what "this ticket" and "later tickets'" point at
+src/domains/gift/catalogCache.ts|gift-authority-tick-fanout 09: room-server gift catalog cache.
+
+# Kept by the comment cleanup: header byte-identical: tag dates "today's" and "yet"
+src/domains/gift/flags.ts|gift-authority-tick-fanout 03: runtime flag source.
+
+# Kept by the comment cleanup: round 1 restore: tag + sentence anchor "it is now a last resort" (the bug-id prefix on the line above stays cut)
+src/domains/gift/giftBuffer.ts|gift-authority-tick-fanout 04: raised 10 000 → 50 000. Trimming DESTROYS
+# Kept by the comment cleanup: tag dates "today's" and "pre-partition"
+src/domains/gift/giftBuffer.ts|ticket 05: per-partition flush state. Partition 0 keeps today's key names
+# Kept by the comment cleanup: round 1 restore: lead sentence + tag back byte-identical; tag is the seam between two sentences
+src/domains/gift/giftBuffer.ts|Start the batch processor. ticket 04: this instance's in-flight list from
+# Kept by the comment cleanup: round 1 restore: lead sentence + tag back byte-identical; without them "routed" has no subject
+src/domains/gift/giftBuffer.ts|Add gift to buffer (called on each gift event). ticket 05: routed to the
+# Kept by the comment cleanup: round 1 restore: lead sentence + tag back byte-identical; tag is the seam between two sentences
+src/domains/gift/giftBuffer.ts|Flush one partition to Laravel. ticket 05: each partition has its own
+# Kept by the comment cleanup: round 1 restore: tag is the only referent of "the ticket's cap"
+src/domains/gift/giftBuffer.ts|gift-authority-tick-fanout 01: sample queue depth once per flush tick —
+# Kept by the comment cleanup: tag is the only referent of "the three waits" and "hop (d)" (the ticket's hop list; nothing in `src/` defines them)
+src/domains/gift/giftBuffer.ts|gift-path-latency 11: how long each gift sat between the sender's emit and
+# Kept by the comment cleanup: tag is the only referent of "the three waits" and "hop (d)" (the ticket's hop list; nothing in `src/` defines them)
+src/domains/gift/giftBuffer.ts|gift-path-latency 11: hop (d) — the batch POST itself. Timed on BOTH
+# Kept by the comment cleanup: tag is the seam between two comments stacked with no blank line; it also names the epic of the kept bare "ticket NN" in this file
+src/domains/gift/giftBuffer.ts|gift-authority-tick-fanout 11/12: settle every id in this batch on
+# Kept by the comment cleanup: tag dates "no longer"
+src/domains/gift/giftBuffer.ts|ticket 04: the destructive trim is no longer unconditional — see
+# Kept by the comment cleanup: round 1 restore: lead sentence + tag back byte-identical; tag is the seam between two sentences
+src/domains/gift/giftBuffer.ts|Sender leg of an inline lucky entry. gift-cashback-latency 08: the claim
+# Kept by the comment cleanup: tag dates "until now"
+src/domains/gift/giftBuffer.ts|ticket 19: a sender whose taps were ALL refused has no processed
+
+# Kept by the comment cleanup: tag dates "as today"
+src/domains/gift/giftHandler.ts|gift-authority-tick-fanout 11/12: reserved-debit ledger. On `ok` the
+# Kept by the comment cleanup: tag is the seam between two comments stacked with no blank line
+src/domains/gift/giftHandler.ts|ticket 12 (redis mode): the ack carries truth — spendable balance +
+# Kept by the comment cleanup: id used as a name; the second line is its definition site (unit tests also name GF-017)
+src/domains/gift/giftHandler.ts|source as the legacy single-recipient GF-017 check — a self-gift still
+# Kept by the comment cleanup: id used as a name; the second line is its definition site (unit tests also name GF-017)
+src/domains/gift/giftHandler.ts|GF-017 FIX: Verify recipient is seated in the room
+# Kept by the comment cleanup: docblock byte-identical: tag owns "flag matrix" and dates "today's" / "as today"
+src/domains/gift/giftHandler.ts|REACT: flag matrix from gift-authority-tick-fanout 14.
+
+# Kept by the comment cleanup: tag is the referent of "yet"; the title names its epic
+src/domains/gift/ledger.lua-scripts.ts|gift-authority-tick-fanout 10 — Reserved-debit ledger Lua scripts.
+# Kept by the comment cleanup: tag is the referent of "yet"; the title names its epic
+src/domains/gift/ledger.lua-scripts.ts|hit EVALSHA. Nothing in this file is wired into a handler yet (ticket 11).
+
+# Kept by the comment cleanup: header byte-identical: tag is the referent of "yet"; the title names its epic
+src/domains/gift/ledger.ts|gift-authority-tick-fanout 10 — typed wrappers over the reserved-debit
+# Kept by the comment cleanup: header byte-identical: tag is the referent of "yet"; the title names its epic
+src/domains/gift/ledger.ts|EXECUTE-stage primitives; no handler or buffer uses them yet (ticket 11).
+
+# Kept by the comment cleanup: tag dates "before this ticket" (`integrations/laravel/event-router.ts` points at this doc comment)
+src/domains/gift/luckyDelivery.ts|gift-backlog-and-lag 03: single choke point for delivering a room-wide
+
+# Kept by the comment cleanup: the date is what the number means
+src/domains/gift/luckyLatency.ts|2001-09-09 in epoch ms; anything smaller is seconds or garbage.
+
+# Kept by the comment cleanup: whole block byte-identical: the tag is the definition site of "an epic about flood ceilings" in the block's last sentence
+src/domains/media/media.handler.ts|GATE (platform-security 01) — media operations are only valid for a socket
+# Kept by the comment cleanup: round 1 restore: the tag says what "compat" is with
+src/domains/media/media.handler.ts|dj-talk-over/01 compat: TS infers the schema's Input shape here (Zod's
+# Kept by the comment cleanup: "ticket 03" owns "log path"; the epic prefix in the same comment says which ticket 03
+src/domains/media/media.handler.ts|(observability-audio-quality 01). Only real participant legs pass
+# Kept by the comment cleanup: "ticket 03" owns "log path"; the epic prefix in the same comment says which ticket 03
+src/domains/media/media.handler.ts|used for ticket 03's log path and are NEVER metric labels.
+# Kept by the comment cleanup: tag dates "as before" (the other four `realtime-09:` prefixes in the file were cut)
+src/domains/media/media.handler.ts|realtime-09: in broadcast mode the producer must stay LIVE so its HLS mix
+
+# Kept by the comment cleanup: header byte-identical: "ticket 01" and "ticket 03" are subjects; the tag is the definition site of "the epic" and of the ticket numbers used through the file
+src/domains/media/quality/qualityAggregator.ts|(observability-audio-quality 01); everything that touches the outside world
+# Kept by the comment cleanup: header byte-identical: "ticket 01" and "ticket 03" are subjects; the tag is the definition site of "the epic" and of the ticket numbers used through the file
+src/domains/media/quality/qualityAggregator.ts|THE CARDINALITY RULE — the reason ticket 01 is graded `critical`:
+# Kept by the comment cleanup: header byte-identical: "ticket 01" and "ticket 03" are subjects; the tag is the definition site of "the epic" and of the ticket numbers used through the file
+src/domains/media/quality/qualityAggregator.ts|`streamId` because ticket 03 needs them on the *log* path, but they may
+# Kept by the comment cleanup: ticket numbers used as names (subject or owner); cutting them leaves the sentence without its subject
+src/domains/media/quality/qualityAggregator.ts|The deep RTP statistics ticket 02 sweeps — the numbers that say *why* audio
+# Kept by the comment cleanup: ticket numbers used as names (subject or owner); cutting them leaves the sentence without its subject
+src/domains/media/quality/qualityAggregator.ts|the same trap ticket 01 avoided at the other end of the scale.
+# Kept by the comment cleanup: ticket numbers used as names (subject or owner); cutting them leaves the sentence without its subject
+src/domains/media/quality/qualityAggregator.ts|A single degraded client leg, written to the log stream by ticket 03's
+# Kept by the comment cleanup: ticket numbers used as names (subject or owner); cutting them leaves the sentence without its subject
+src/domains/media/quality/qualityAggregator.ts|must be able to search by room" and ticket 01's cardinality rule.
+# Kept by the comment cleanup: ticket numbers used as names (subject or owner); cutting them leaves the sentence without its subject
+src/domains/media/quality/qualityAggregator.ts|Carries ticket 02's deep statistics when the sweep has them for this leg,
+# Kept by the comment cleanup: tag is the subject; kept because the sentence is the only hint that the live threshold comes from config (also under WRONG)
+src/domains/media/quality/qualityAggregator.ts|A leg at or below this score is degraded. Ticket 03 moves it to config.
+# Kept by the comment cleanup: ticket numbers used as names (subject or owner); cutting them leaves the sentence without its subject
+src/domains/media/quality/qualityAggregator.ts|Ticket 02's pull-sweep results, aggregated by this same function so there
+# Kept by the comment cleanup: tag is the subject; kept because the sentence is the only hint that the live threshold comes from config (also under WRONG)
+src/domains/media/quality/qualityAggregator.ts|below 5 are the range where a listener actually notices. Ticket 03 replaces
+
+# Kept by the comment cleanup: header byte-identical: title tag is the definition site; "Ticket 01" and "AC #1" are subjects
+src/domains/media/quality/qualityEventLogger.ts|observability-audio-quality 03 — the complaint path.
+# Kept by the comment cleanup: header byte-identical: title tag is the definition site; "Ticket 01" and "AC #1" are subjects
+src/domains/media/quality/qualityEventLogger.ts|engineer searches. Ticket 01 answers *how bad the fleet was* and cannot
+# Kept by the comment cleanup: ticket number is the owner
+src/domains/media/quality/qualityEventLogger.ts|paging signal is ticket 01's fleet percentile.
+
+# Kept by the comment cleanup: ticket numbers are owner and agent of the sentences (the bare "(ticket 03)" after REACT in the same file was cut)
+src/domains/media/quality/qualitySampler.ts|BOTH halves go through ONE `aggregateQuality` call (ticket 02's AC: no
+# Kept by the comment cleanup: ticket numbers are owner and agent of the sentences (the bare "(ticket 03)" after REACT in the same file was cut)
+src/domains/media/quality/qualitySampler.ts|stream by ticket 03.
+
+# Kept by the comment cleanup: header byte-identical: title tag is the definition site of "the ticket" and of the epic for "Ticket 01"
+src/domains/media/quality/rtpStatisticsSweeper.ts|observability-audio-quality 02 — the deep RTP statistics sweep.
+# Kept by the comment cleanup: header byte-identical: title tag is the definition site of "the ticket" and of the epic for "Ticket 01"
+src/domains/media/quality/rtpStatisticsSweeper.ts|Ticket 01's score is a PUSH: the SFU emits it when it changes and listening
+# Kept by the comment cleanup: ticket numbers used as names (subject or owner)
+src/domains/media/quality/rtpStatisticsSweeper.ts|text carries the same warnings, because ticket 04 writes thresholds
+# Kept by the comment cleanup: ticket numbers used as names (subject or owner)
+src/domains/media/quality/rtpStatisticsSweeper.ts|Paused legs are excluded for exactly the reason ticket 01 excluded them
+# Kept by the comment cleanup: ticket numbers used as names (subject or owner)
+src/domains/media/quality/rtpStatisticsSweeper.ts|Publishing is NOT done here. The sampler from ticket 01 owns the publish
+# Kept by the comment cleanup: ticket numbers used as names (subject or owner)
+src/domains/media/quality/rtpStatisticsSweeper.ts|A sweep is async, so unlike ticket 01's synchronous tick it can still be
+
+# Kept by the comment cleanup: "ticket 03" owns "log path"
+src/domains/media/quality/scoreRegistry.ts|`RoomMediaCluster` knows the room or the user. Used ONLY for ticket 03's
+
+# Kept by the comment cleanup: round 1 restore: back byte-identical as the partner of "Fallback: check source router (producer transports)"; the bug id rides inside the restored line
+src/domains/media/roomMediaCluster.ts|Fast path: check distribution router ownership map (PERF-LOW-001)
+# Kept by the comment cleanup: round 1 restore: tag dates "now carry" and "moved"
+src/domains/media/roomMediaCluster.ts|dj-talk-over/01+07: coerce to the two-value contract. Reverse-pipe
+# Kept by the comment cleanup: round 1 restore: the date is what identifies "the num-workers pipe bug"
+src/domains/media/roomMediaCluster.ts|the Error serializes to `{}` and the real cause is lost (see the 2026-07-06
+
+# Kept by the comment cleanup: "ticket 02" owns "statistics sweep"
+src/domains/media/routerManager.ts|One live client leg, ready for ticket 02's statistics sweep.
+# Kept by the comment cleanup: "ticket 01" is the subject of "decided"; the prefix is the file's definition site of the epic
+src/domains/media/routerManager.ts|observability-audio-quality 02: which registered streams belong to a real
+# Kept by the comment cleanup: "ticket 01" is the subject of "decided"; the prefix is the file's definition site of the epic
+src/domains/media/routerManager.ts|explicit ClientLeg, exactly as ticket 01 decided. Torn down on
+# Kept by the comment cleanup: `@param` lines and their continuation lines; the tag sits inside a continuation line
+src/domains/media/routerManager.ts|sampling (observability-audio-quality 01). Default-deny: a relay or
+# Kept by the comment cleanup: "ticket 01" owns "decision #2" (the line refs in the same block are listed under WRONG, not touched)
+src/domains/media/routerManager.ts|process lives. This is the same class of bug as ticket 01's decision #2.
+
+# Kept by the comment cleanup: header is under WRONG; left byte-identical, title tag included (the file is unchanged)
+src/domains/presence/presence.handler.ts|DM Presence subscribe/unsubscribe (dm-realtime-platform/07, Fable design).
+
+# Kept by the comment cleanup: tag = only referent of "until then" (also wrong 6)
+src/domains/room/auto-close/auto-close.service.ts|Broadcast tier (mode/Speaker keep-alive) lands in realtime-08/09;
+
+# Kept by the comment cleanup: tag = only referent of "this slice"
+src/domains/room/ejectRoomMember.ts|dj-talk-over/02: optional so existing callers/tests that construct these
+
+# Kept by the comment cleanup: the "before" of "exactly as before" (reader put-back)
+src/domains/room/handlers/join-room.handler.ts|outage never locks a legitimate joiner out (platform-security 06 made this a
+# Kept by the comment cleanup: tag names the recovery the other lines cite (reader put-back)
+src/domains/room/handlers/join-room.handler.ts|snapshot-miss recovery (realtime-20) can re-run the FULL resolution after
+# Kept by the comment cleanup: tag names the recovery the other lines cite (reader put-back)
+src/domains/room/handlers/join-room.handler.ts|realtime-20 recovery may swap `cluster` (detach stale edge → re-resolve as
+# Kept by the comment cleanup: tag names the recovery the other lines cite (reader put-back)
+src/domains/room/handlers/join-room.handler.ts|realtime-20: a cached edge whose origin is unreachable (host hard-killed
+# Kept by the comment cleanup: tag names the recovery the other lines cite (reader put-back)
+src/domains/room/handlers/join-room.handler.ts|Captured here (not earlier): the realtime-20 recovery may have swapped
+
+# cleanup leftover — PM to decide: not a tag: "default-max 20" is the seat-count cap; the hyphenated-word + two-digit rule reads it as an epic ticket.
+src/domains/room/mode/room-mode-controller.ts|NOT `present - speakers`. Speakers are capped at the seat count (default-max 20)
+
+# cleanup leftover — PM to decide: not a tag: "default-max 20" is the seat-count cap; the hyphenated-word + two-digit rule reads it as an epic ticket.
+src/domains/room/mode/room-mode.service.ts|Speakers (≤ seat count, default-max 20) are a rounding error against a
+
+# Kept by the comment cleanup: tag is the subject
+src/domains/room/room-block.repository.ts|a healthy one, which is precisely how msab-join-gates 02 went
+
+# Kept by the comment cleanup: cross-reference by tag
+src/domains/room/roomState.ts|NEVER resurrect a zombie room:state key (see delete()'s B-3 note).
+# Kept by the comment cleanup: cross-reference by tag
+src/domains/room/roomState.ts|B-3 FIX: Must be called AFTER all adjustParticipantCount() calls are complete.
+
+# Kept by the comment cleanup: tag stands mid-comment between two sentences and dates "now returns"
+src/domains/seat/handlers/invite-response.handler.ts|SEAT-002: unlockSeat now returns SeatActionResult — ignore errors (best-effort)
+
+# Kept by the comment cleanup: fix round 1 restore: the tag is the only thing in the comment that names the game
+src/domains/seat/handlers/leave-seat.handler.ts|lucky-number/03: a vacated Seat can never win — drop the pick (REACT).
+
+# Kept by the comment cleanup: tag dates "now"
+src/domains/seat/handlers/lock-seat.handler.ts|SEAT-001 FIX: Lock is now fully atomic — no separate isSeatLocked pre-check
+# Kept by the comment cleanup: fix round 1 restore: the tag is the only thing in the comment that names the game
+src/domains/seat/handlers/lock-seat.handler.ts|lucky-number/03: a kicked Seat can never win — drop the pick (REACT).
+# Kept by the comment cleanup: tag stands mid-comment between two sentences (the `dj-talk-over/02:` prefix that opened the next comment was cut)
+src/domains/seat/handlers/lock-seat.handler.ts|dj-talk-over/02: close EVERY producer the kicked user holds (mic
+
+# Kept by the comment cleanup: fix round 1 restore: the tag is the only thing in the comment that names the game
+src/domains/seat/handlers/remove-seat.handler.ts|lucky-number/03: a vacated Seat can never win — drop the pick (REACT).
+
+# Kept by the comment cleanup: fix round 1 restore: first line back whole — without the tag it opened on a headless fragment
+src/domains/seat/handlers/take-seat.handler.ts|room-battery-perf/05: cross-region gap. The room.updated relay only
+# Kept by the comment cleanup: definition site of a name used in `integrations/laravelClient.ts` ("room-battery-perf/05 authoritative refetch")
+src/domains/seat/handlers/take-seat.handler.ts|room-battery-perf/05: authoritative seat-count refetch for the cross-region
+
+# Kept by the comment cleanup: tag dates "now"
+src/domains/seat/handlers/unlock-seat.handler.ts|SEAT-002 FIX: Unlock is now fully atomic — no separate isSeatLocked pre-check
+
+# Kept by the comment cleanup: tag dates "today's plain-leave behaviour" in the `RESERVE_SEAT_SCRIPT` comment right below
+src/domains/seat/seat.lua-scripts.ts|realtime-22: seat retention across reconnect
+
+# Kept by the comment cleanup: definition site of a name used in `integrations/laravelClient.ts` ("same pattern as seat.owner.ts SEAT-004")
+src/domains/seat/seat.owner.ts|SEAT-004 FIX: Periodic cache pruning — evict expired entries every 60s
+# Kept by the comment cleanup: heading of the auth-tier policy block, cited from `audio-player/audio-player.handler.ts` ("see SEAT-012"); whole block byte-identical (cross-cutting trap). Only the `====` banner line and the bare `//` line above it were cut.
+src/domains/seat/seat.owner.ts|SEAT-012: Auth Policy Documentation
+
+# Kept by the comment cleanup: fix round 1 restore: the lead sentence is back (the second line had no subject without it); the tag then stands between two sentences, so the block is byte-identical
+src/domains/seat/seat.repository.ts|BL-003 FIX: Atomic Lua script to prevent TOCTOU race conditions
+# Kept by the comment cleanup: "(kicks any occupant)" kept as a fact the method name does not say; the tag then stands between two sentences, so the block is byte-identical
+src/domains/seat/seat.repository.ts|BL-005 FIX: Atomic Lua script to prevent HGET → HDEL → SADD race
+# Kept by the comment cleanup: fix round 1 restore: same — lead sentence back, tag between two sentences, block byte-identical
+src/domains/seat/seat.repository.ts|SEAT-005: O(1) via reverse index instead of O(n) HGETALL scan
+
+# Kept by the comment cleanup: comment is under WRONG; left byte-identical. "(reworked)" is also the only sign that it is newer than the `RESERVE_SEAT_SCRIPT` comment it disagrees with
+src/domains/seat/seat.types.ts|realtime-22 (reworked): epoch ms when the occupant's socket was declared
+
+# Kept by the comment cleanup: block is under WRONG; left byte-identical
+src/domains/seat/vip.guard.ts|A-3 FIX: Uses userSocketRepo for targeted lookup instead of iterating
+
+# Kept by the comment cleanup: definition site of "pre-03" and of "this epic's" ("Lives in video-player because the slot rule is this epic's") in the same file; only ", PRD D1" was cut from the parenthetical
+src/domains/video-player/media-slot.redis.ts|Media slot — Redis scripts for the room's ONE media slot (room-video-player/03).
+# Kept by the comment cleanup: tag used as a name; the same id stands as a name in `audio-player/audio-player.queue.ts` ("music-dj-queue/01 semantics") and `audio-player/audio-player.handler.ts` after b03
+src/domains/video-player/media-slot.redis.ts|('' disables) — the CAS shape of the music-dj-queue/01 stale-proof acquire. The
+# Kept by the comment cleanup: the in-file thing the name above points at; kept byte-identical under the doubt default
+src/domains/video-player/media-slot.redis.ts|Acquire the music mutex (stale-proof, music-dj-queue/01) with the slot rule.
+# Kept by the comment cleanup: "pre-03" is a relative word dated by its tag; the clause is the flag-off compatibility promise and cannot stand without it
+src/domains/video-player/media-slot.redis.ts|the video keys are never read — byte-for-byte the pre-03 music acquire.
+
+# Kept by the comment cleanup: names the epic for the bare "02" above (the ticket itself is defined at the `video-player/video-player.handler.ts` title, restored in fix round 1); the header block is byte-identical (it is also under WRONG)
+src/domains/video-player/media-slot.ts|the music and video handlers (room-video-player/03). Scripts: media-slot.redis.ts.
+
+# Kept by the comment cleanup: fix round 1 restore: definition site for the bare "02" in `video-player/media-slot.ts` ("the shape 02 shipped") and in `video-player/video-player.lifecycle.ts` ("02's inertness promise"); this is the file that sends that ack
+src/domains/video-player/video-player.handler.ts|Video Player Handler — Room Video, a synced link (room-video-player/02).
+
+# Kept by the comment cleanup: round 1 restore: tag names the drain ceiling the two later comments cite
+src/index.ts|F-5: SIGTERM (ASG scale-in / deploy rotate) must give live calls a real
+# Kept by the comment cleanup: tag is the subject
+src/index.ts|⚠️ CROSS-LANGUAGE CONSTANT (aws-platform-build ticket 18). This value is
+# Kept by the comment cleanup: tag is the subject
+src/index.ts|drift ticket 18 exists to kill. terraform/tests/drain_window.tftest.hcl pins
+# Kept by the comment cleanup: round 1 restore: tag names the drain ceiling the two later comments cite
+src/index.ts|same F-5 ceiling below.
+# Kept by the comment cleanup: round 1 restore: tag names the drain ceiling the two later comments cite
+src/index.ts|transports close cleanly. Bound stays well under the F-5 ceiling.
+
+# Kept by the comment cleanup: fix round 1 restore, line byte-identical: the lead words are the subject the parenthetical and colon hang on
+src/infrastructure/cloudwatch.ts|TIER0 (EVIDENCE-REPORT alarm-dimension mismatch / F-14/F-28/F-86 — see
+# Kept by the comment cleanup: fix round 1 restore, both lines byte-identical: "added in pt.3" is part of what the sentence says, and "ticket 32" is what says whose pt.3
+src/infrastructure/cloudwatch.ts|ticket 32 pt.6: the broadcast (HLS/LL-HLS) transcoder metrics added in
+
+# Kept by the comment cleanup: tag is the grammatical subject of the sentence
+src/infrastructure/correlation.ts|observability-audio-quality 11 adds a SECOND, optional field: `vendorTraceId`. The API's error
+
+# Kept by the comment cleanup: fix round 1 restore, whole docblock byte-identical: the tag stands between two sentences mid-paragraph; without it "requires X-Internal-Key." has no capital and no subject
+src/infrastructure/drain.ts|Current instance status. AUDIT-008 FIX: requires X-Internal-Key.
+
+# Kept by the comment cleanup: fix round 1 restore: the possessive tag is the determiner of "SQS consumer"; without it the sentence loses its article
+src/infrastructure/event-ingest.ts|the legacy transport: ticket 26's SQS consumer (queue-consumer.ts) shares
+
+# Kept by the comment cleanup: date anchors a measurement (0 of 398 rooms re-pinned)
+src/infrastructure/instance-heartbeat.ts|gets rooms. Observed 2026-08-26: after the cascade-off refresh the fleet ran
+
+# Kept by the comment cleanup: definition site for "ticket 12" a few lines below (which epic's ticket 12)
+src/infrastructure/metrics.ts|gift-path-latency 11: the two hops of the result path that this service owns
+# Kept by the comment cleanup: tag is the subject of the clause
+src/infrastructure/metrics.ts|buffer's p95 and make ticket 12 indict the buffer for an API failure.
+# Kept by the comment cleanup: fix round 1 restore, byte-identical: each trailing list sits after two labels; "· ticket 05 partition" is what tells the reader the listed values belong to the first label only
+src/infrastructure/metrics.ts|first, retried · ticket 05 partition
+# Kept by the comment cleanup: fix round 1 restore, byte-identical: each trailing list sits after two labels; "· ticket 05 partition" is what tells the reader the listed values belong to the first label only
+src/infrastructure/metrics.ts|success, failure · ticket 05 partition
+# Kept by the comment cleanup: fix round 1 restore: the dated review is the anchor of "the exact … bug"
+src/infrastructure/metrics.ts|asymmetric-audibility bug from the 2026-07-10 audio review. failure is
+# Kept by the comment cleanup: ADR ref stays; the ticket id is used as a name in `domains/room/room-block.repository.ts`
+src/infrastructure/metrics.ts|ADR 0017 / msab-join-gates 02: the room-block Redis mirror. Every one of
+
+# Kept by the comment cleanup: tags are the name of the ceiling and the subject of the clause; the same name stands in `src/index.ts`
+src/infrastructure/queue-consumer.ts|runs inside the app's own shutdown ceiling (index.ts, the F-5 drain
+# Kept by the comment cleanup: tags are the name of the ceiling and the subject of the clause; the same name stands in `src/index.ts`
+src/infrastructure/queue-consumer.ts|ceiling ticket 18 derives everything from); per-message routing is
+
+# Kept by the comment cleanup: date anchors a measurement
+src/infrastructure/rejection-breaker.ts|sites (observed 2026-08-15: 2 of 4 staging failovers crash-exited MSAB via
+
+# Kept by the comment cleanup: fix round 1 restore ×2: without the lead tag each comment is a bare fragment with no subject
+src/infrastructure/server.ts|gift-authority-tick-fanout 09: for starting the gift catalog cache.
+# Kept by the comment cleanup: tag used as a name elsewhere: "the realtime-20 recovery" in `domains/room/handlers/join-room.handler.ts` and `shared/fetch-sockets-safe.ts`; kept at this definition site
+src/infrastructure/server.ts|realtime-20: bound the Redis-adapter request fan-out. `fetchSockets()` &
+# Kept by the comment cleanup: fix round 1 restore: the tag is the lead word the ADR parenthetical and colon hang on
+src/infrastructure/server.ts|realtime-04 (ADR 0002 §Decision item 2): relax the heartbeat so a brief
+# Kept by the comment cleanup: the only seam between the ADR 0002 heartbeat paragraph and the later addendum that amends it; it dates "was a hard-coded 20 s" and "is now ~85 s worst case"; the same tag stands at its definition site in `config/index.ts` (b02 exempt)
+src/infrastructure/server.ts|gift-burst-ping-timeout: env-driven (default 60 s, was a hard-coded 20 s).
+# Kept by the comment cleanup: tags are the subject or owner of what the sentences still say: "the F-41 hazard", "realtime-01 added ROOM-level auto-close grace only", "AC3's behaviour", "realtime-01/02 just closed"; F-41 and realtime-01 are also names in `socket/index.ts`
+src/infrastructure/server.ts|"half-restored" (the F-41 hazard, and the "audio seat loading" strand).
+# Kept by the comment cleanup: tags are the subject or owner of what the sentences still say: "the F-41 hazard", "realtime-01 added ROOM-level auto-close grace only", "AC3's behaviour", "realtime-01/02 just closed"; F-41 and realtime-01 are also names in `socket/index.ts`
+src/infrastructure/server.ts|cancel on re-join) — that per-user grace does not exist yet (realtime-01
+# Kept by the comment cleanup: tags are the subject or owner of what the sentences still say: "the F-41 hazard", "realtime-01 added ROOM-level auto-close grace only", "AC3's behaviour", "realtime-01/02 just closed"; F-41 and realtime-01 are also names in `socket/index.ts`
+src/infrastructure/server.ts|realtime-01/02 just closed. Enable CSR only alongside the deferred-leave
+# Kept by the comment cleanup: fix round 1 restore ×2: without the lead tag each comment is a bare fragment with no subject
+src/infrastructure/server.ts|gift-authority-tick-fanout 09: so index.ts can start the gift catalog
+
+# Kept by the comment cleanup: dates the relative words below it: "ticket's stated floor" ×3 and "this ticket's observability criterion"
+src/infrastructure/socketEventBudget.ts|platform-security 05: global per-socket event budget.
+# cleanup leftover — PM to decide: not a banner: the sum rule under the column of per-event rates in the budget arithmetic.
+src/infrastructure/socketEventBudget.ts|*                                  ─────────
+
+# Kept by the comment cleanup: `§` refs are subjects; "that ticket" and "as of" need the tag and date
+src/instrument.ts|2026-07-20. The spec's `tracesSampler` branched on socket event names
+# Kept by the comment cleanup: `§` refs are subjects; "that ticket" and "as of" need the tag and date
+src/instrument.ts|Still holds as of observability-audio-quality 11 (2026-08): that ticket adds a READ of the
+
+# Kept by the comment cleanup: the tag is the lead word the ADR parenthetical and colon hang on (same shape as the b07 `server.ts` realtime-04 restore)
+src/integrations/laravel/event-router.ts|room-blocks/02 (ADR 0017): ejection machinery deps, driven by the
+# Kept by the comment cleanup: definition site for "ticket 12" a few lines below (which epic's ticket 12)
+src/integrations/laravel/event-router.ts|gift-authority-tick-fanout 11: apply the backend's versioned snapshot
+# Kept by the comment cleanup: the tag is the lead word the parenthetical and colon hang on
+src/integrations/laravel/event-router.ts|ticket 12 (redis mode): the user sees SPENDABLE coins + seq, never
+# Kept by the comment cleanup: without the lead tags the comment opens on a bare participle with no subject (b07 fix-round precedent: "for starting the gift catalog cache.")
+src/integrations/laravel/event-router.ts|gift-authority-tick-fanout 14 / gift-backlog-and-lag 03: shared
+# Kept by the comment cleanup: the tag dates the relative word "now" (b07 `worker.manager.ts` precedent)
+src/integrations/laravel/event-router.ts|RL-012 FIX: Duration metric now includes async routing time
+# Kept by the comment cleanup: fix round 1 restore, banner line byte-identical with its rule characters: without them the title ran into the next sentence; the stage word and "fire-and-forget" stay
+src/integrations/laravel/event-router.ts|─── REACT Stage: Post-relay side-effects (fire-and-forget) ───────────
+
+# Kept by the comment cleanup: first tag dates "used to"; second tag is the grammatical subject, and the next sentence ("Attributing here does not") points back at it
+src/integrations/laravel/revocation-backfill-poller.ts|aws-production 32: the catch below used to record the degradation for the
+# Kept by the comment cleanup: first tag dates "used to"; second tag is the grammatical subject, and the next sentence ("Attributing here does not") points back at it
+src/integrations/laravel/revocation-backfill-poller.ts|platform-security 07 saw this and left it, reasoning that splitting the try
+
+# Kept by the comment cleanup: SEAT-004 names the block kept at its definition site in `domains/seat/seat.owner.ts` (b05 exempt row); only "B-6 FIX:" was cut
+src/integrations/laravelClient.ts|Periodic pruner to evict stale entries (same pattern as seat.owner.ts SEAT-004)
+# Kept by the comment cleanup: PM-directed keep: the tag is used as a name; its definition site is the `refetchAuthoritativeSeatCount` doc in `domains/seat/handlers/take-seat.handler.ts`
+src/integrations/laravelClient.ts|the owner-configured max_seats — room-battery-perf/05 authoritative refetch).
+# Kept by the comment cleanup: fix round 1 restore, both lines byte-identical: without "(ticket 07 endpoint)" the second line opened on a dash; the lead tag is what says which epic's ticket 07
+src/integrations/laravelClient.ts|gift-authority-tick-fanout 11: one user's authoritative balance + version
+# Kept by the comment cleanup: fix round 1 restore, both lines byte-identical: without "(ticket 07 endpoint)" the second line opened on a dash; the lead tag is what says which epic's ticket 07
+src/integrations/laravelClient.ts|(ticket 07 endpoint) — used to warm a cold ledger key and to force a
+# Kept by the comment cleanup: "AC#2" is the subject of "forbids" and the tag on the block's first sentence is what says whose AC#2
+src/integrations/laravelClient.ts|`laravelApiCalls`/`laravelApiLatency` (observability-audio-quality 14).
+# Kept by the comment cleanup: the tag dates the relative words "until now"
+src/integrations/laravelClient.ts|Emits both dead-until-now metrics (observability-audio-quality 14) from the one place every
+
+# Kept by the comment cleanup: the tag says which change made the single-recipient event "legacy"
+src/integrations/types.ts|lucky-burst-draw 08: burst-native — one row per send event (single or
+# Kept by the comment cleanup: "Ticket 19" is the subject and "from ticket 11 on" has the tag as its only referent; the lead tag says which epic's tickets
+src/integrations/types.ts|gift-authority-tick-fanout 06: backend `balance_version` for this
+# Kept by the comment cleanup: "Ticket 19" is the subject and "from ticket 11 on" has the tag as its only referent; the lead tag says which epic's tickets
+src/integrations/types.ts|snapshot — a sibling of `balance`. Ticket 19: it was typed and read
+# Kept by the comment cleanup: "Ticket 19" is the subject and "from ticket 11 on" has the tag as its only referent; the lead tag says which epic's tickets
+src/integrations/types.ts|inside `balance` from ticket 11 on, so the batch snapshot was never
+# Kept by the comment cleanup: the possessive tag is the determiner of "forceRefresh" (b07 "ticket 26's SQS consumer" precedent); the lead tag says which epic's ticket 18
+src/integrations/types.ts|gift-authority-tick-fanout 19: one snapshot per sender whose group the
+# Kept by the comment cleanup: the possessive tag is the determiner of "forceRefresh" (b07 "ticket 26's SQS consumer" precedent); the lead tag says which epic's ticket 18
+src/integrations/types.ts|older backend stays valid — ticket 18's forceRefresh then covers it.
+
+# Kept by the comment cleanup: fix round 1 restore: without the lead tag the comment is a fragment with no subject
+src/shared/errors.ts|lucky-burst-draw 08: raised only when every recipient in a burst was
+
+# Kept by the comment cleanup: tag used as a name ("the realtime-20 recovery" in `domains/room/handlers/join-room.handler.ts`); the b07 `server.ts` exempt row names this file as the other site; whole file byte-identical
+src/shared/fetch-sockets-safe.ts|realtime-20: the Redis adapter's `fetchSockets()` waits for one response per
+
+# Kept by the comment cleanup: tag is the only referent of "that ticket" and "Until then"; also a WRONG row, so left whole
+src/shared/handler.utils.ts|observability ticket 10 is what sets it; reading it here means that ticket adds no code to
+
+# Kept by the comment cleanup: tag used as a name in code: the warn log string on the skip branch ends "(F-45)"; this sentence is its definition site
+src/shared/producer-cleanup.ts|F-45 ownership guard preserved per-producer: a rapid disconnect→reconnect→
+
+# Kept by the comment cleanup: dates the relative words below it: "was discoverable only by log archaeology", "returns exactly what it returned before"
+src/shared/redis-degradation.ts|Redis degradation counter (platform-security 07).
+
+# Kept by the comment cleanup: definition site of a name kept in b07: `infrastructure/metrics.ts` "the exact asymmetric-audibility bug from the 2026-07-10 audio review"
+src/shared/retry.ts|speaker permanently inaudible to a subset of listeners (2026-07-10 audio
+
+# Kept by the comment cleanup: fix round 1 restore, line byte-identical: the rule marks are what set the heading apart from the sentence that follows it inside the docblock; whole header byte-identical to base
+src/shared/room-emit.ts|── Why the `.local` flag when cascade is enabled ──────────────────────────
+
+# Kept by the comment cleanup: the tag dates "exactly as before"
+src/socket/index.ts|Cache-store client (aws-platform-build/21): rate limits, presence and
+# Kept by the comment cleanup: definition site for "realtime-01/02 just closed" kept in `infrastructure/server.ts` (b07); kept under the doubt default
+src/socket/index.ts|realtime-02: coalesce Room status churn → ≤1 update/Room/window to Laravel.
+# Kept by the comment cleanup: tag used as a pointer name: the second comment sends the reader to the first by this id; without the lead tag the first is a fragment with no subject
+src/socket/index.ts|gift-backlog-and-lag 03: constructed early (moved ahead of its former
+# Kept by the comment cleanup: tag used as a name in `infrastructure/server.ts` ("realtime-01 added ROOM-level auto-close grace only", "realtime-01/02 just closed"); the b07 exempt row names this file; in the second block it also dates "previously skipped"
+src/socket/index.ts|realtime-01: presence is the authoritative source of "who is in a Room".
+# Kept by the comment cleanup: tag used as a name in `config/index.ts` ("realtime-08 threshold") and `domains/room/auto-close/auto-close.service.ts` ("lands in realtime-08/09"); this is where the name is explained
+src/socket/index.ts|realtime-08: the interactive↔broadcast flip is evaluated on the same
+# Kept by the comment cleanup: tag stands between two sentences mid-paragraph
+src/socket/index.ts|aws-production/19: local room registry wired so the sweep scopes to
+# Kept by the comment cleanup: tag used as a pointer name: the second comment sends the reader to the first by this id; without the lead tag the first is a fragment with no subject
+src/socket/index.ts|constructed earlier, above GiftHandler — see gift-backlog-and-lag 03.
+# Kept by the comment cleanup: the tag is the lead word the ADR parenthetical and colon hang on (same shape as the b07 `realtime-04 (ADR 0002 …):` restore)
+src/socket/index.ts|room-blocks/02 (ADR 0017): ejection machinery deps for the unified kick
+# Kept by the comment cleanup: tag is the only referent of "this ticket" and "the same epic"; also a WRONG row, so left whole
+src/socket/index.ts|gift-authority-tick-fanout 14: capability handshake — `giftBatch` is
+# Kept by the comment cleanup: tag stands between two sentences mid-paragraph (only the lead "F-7:" was cut)
+src/socket/index.ts|msab-crash-drain 02: the .catch is load-bearing — `.finally()` passes
+# Kept by the comment cleanup: date anchors an observation (the instance kills this `.catch` prevents)
+src/socket/index.ts|2026-07-21, 16:55 bom-01 and 18:12 bom-02).
+# Kept by the comment cleanup: tag used as a name in `infrastructure/server.ts` ("realtime-01 added ROOM-level auto-close grace only", "realtime-01/02 just closed"); the b07 exempt row names this file; in the second block it also dates "previously skipped"
+src/socket/index.ts|realtime-01: a dead socket is a full leave. Run the ONE symmetric teardown
+# Kept by the comment cleanup: tag stands between two sentences mid-paragraph; also a WRONG row
+src/socket/index.ts|realtime-22: a SEATED user is the one exception — finalizeLeave holds their
+# Kept by the comment cleanup: tag used as a name in `infrastructure/server.ts` ("the F-41 hazard", kept in b07, whose exempt row names this file); this differs from the brief's hint, which did not know that mention
+src/socket/index.ts|F-41: identity-guarded — if a connectionStateRecovery resume re-registered
+
+# Kept by the comment cleanup: the tag dates "pre-feature" ×2
+src/socket/schemas.ts|dj-talk-over/01: purpose tag so mic + music coexist as separate producers
+# Kept by the comment cleanup: the tag dates "today's exact behavior"
+src/socket/schemas.ts|music-dj-queue/04: OTA-compatibility gate. Old FE bundles (Capacitor shells
+# Kept by the comment cleanup: fix round 1 restore, both rule lines of each block byte-identical: each heading is the subject of the sentences under it ("Structure only.", "Ephemeral client→MSAB→peer relay", "Inbox-scoped online/offline subscription"); only the ticket tag in each title stays cut
+src/socket/schemas.ts|─────────────────────────────────────────────────────────────────
