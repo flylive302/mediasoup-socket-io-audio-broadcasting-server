@@ -45,8 +45,7 @@ function getDefaultSecrets(): readonly string[] {
     config.INTERNAL_API_KEY,
     // Rotation-overlap secrets are live secrets for the duration of a
     // rotation — an outgoing value that leaks into an error report is just as
-    // exposed as the current one, and this whole epic exists because secrets
-    // reached a place they should not have.
+    // exposed as the current one.
     ...parsePreviousKeys(config.JWT_SECRET_PREVIOUS),
     ...parsePreviousKeys(config.LARAVEL_INTERNAL_KEY_PREVIOUS),
     ...parsePreviousKeys(config.INTERNAL_API_KEY_PREVIOUS),

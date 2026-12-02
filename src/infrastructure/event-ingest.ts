@@ -6,20 +6,19 @@
  * the legacy transport: ticket 26's SQS consumer (queue-consumer.ts) shares
  * the same `ingestEnvelope` pipeline, and once the queue is observed carrying
  * production traffic the operator retires this route via
- * EVENT_HTTP_INGEST_ENABLED=false (ticket 28 — reversible until the
+ * EVENT_HTTP_INGEST_ENABLED=false (reversible until the
  * observation window closes).
  *
  * NOTE: all SNS handling is gone. SubscriptionConfirmation auto-confirmation
- * was deleted 2026-08-01 (platform-security/02 — blind SSRF: it fetched an
+ * was deleted (blind SSRF: it fetched an
  * attacker-supplied URL before auth). The Notification-envelope unwrap,
  * text/plain content-type parser, and `?key=` query-param auth were deleted
- * by ticket 28 (2026-08-11) along with the SNS topic itself
+ * along with the SNS topic itself
  * (terraform modules/sns): SNS never carried production traffic — Laravel
  * always delivered via direct POST — and the account the topic targeted is
  * dead. Re-adopting SNS would require, at minimum, message signature
  * verification (`SigningCertURL` + `Signature`), a host allowlist for any
- * fetched URL, and bounded fetches — see platform-security/02 for the full
- * writeup.
+ * fetched URL, and bounded fetches.
  */
 import type { FastifyPluginAsync } from "fastify";
 import type { Redis } from "ioredis";
@@ -32,7 +31,6 @@ import { matchesRotatableKey, parsePreviousKeys } from "@src/shared/keyRotation.
 import { metrics } from "./metrics.js";
 import { buildDedupKey, claimEvent, releaseClaim } from "./event-dedup.js";
 
-/** Zod schema for the Laravel event envelope. */
 const EventPayloadSchema = z.object({
   event: z.string(),
   user_id: z.number().nullable().default(null),
@@ -50,20 +48,20 @@ const EventPayloadSchema = z.object({
 });
 
 /**
- * F-40: bound how many Laravel events route concurrently. A Laravel burst
+ * bound how many Laravel events route concurrently. A Laravel burst
  * (gift cascade, agency dissolve, force-disconnect sweep) would otherwise
  * flood the event loop — ping/pong timeouts → mass socket disconnects during
  * the burst. Over the cap we return 503 so the SNS delivery policy retries
  * with backoff instead of piling more work on.
  *
- * Shared across BOTH transports (HTTP route + SQS consumer, ticket 26): the
+ * Shared across BOTH transports (HTTP route + SQS consumer): the
  * cap protects the event loop, and the event loop is one.
  */
 const MAX_CONCURRENT_EVENTS = 100;
 let inFlightEvents = 0;
 
 /**
- * Ticket 26 (seam 2): the transport-agnostic outcome of ingesting one
+ * the transport-agnostic outcome of ingesting one
  * envelope. Both the HTTP route and the queue consumer map these to their own
  * transport semantics (HTTP status codes vs delete/keep-on-queue).
  */
@@ -80,7 +78,7 @@ interface IngestLogger {
 }
 
 /**
- * Ticket 26 (seam 2): the ONE envelope-handling pipeline — schema validation,
+ * the ONE envelope-handling pipeline — schema validation,
  * concurrency shed, at-least-once dedup, correlation adoption, routing, and
  * claim release on throw. Every transport MUST route through this function;
  * a second ingest path would let the transports drift.
@@ -112,7 +110,7 @@ export async function ingestEnvelope(
 
   const event: LaravelEvent = result.data;
 
-  // F-40: backpressure — shed load past the concurrency cap so a burst
+  // backpressure — shed load past the concurrency cap so a burst
   // can't saturate the event loop.
   if (inFlightEvents >= MAX_CONCURRENT_EVENTS) {
     log.warn(
@@ -122,7 +120,7 @@ export async function ingestEnvelope(
     return { kind: "capacity" };
   }
 
-  // --- GATE: at-least-once deduplication ---
+  // GATE: at-least-once deduplication
   //
   // Deliberately placed AFTER the capacity shed above. Claiming the event
   // first would mark a shed event as seen, and the sender's retry of that
@@ -157,8 +155,6 @@ export async function ingestEnvelope(
     "Event ingest: routing event",
   );
 
-  // --- Route Event ---
-  //
   // Adopt the sender's identifier as the ambient one for the whole routing
   // operation — a Laravel request and the socket delivery it caused appear as
   // one trace. The schema defaults `correlation_id` to the literal "unknown"
@@ -205,8 +201,8 @@ export const createEventIngestRoutes = (
      * POST /api/events
      *
      * Accepts events from direct HTTP POST from Laravel only (header auth).
-     * SNS delivery — and its `?key=` query-param auth — was retired by
-     * ticket 28; see the file header.
+     * SNS delivery — and its `?key=` query-param auth — was retired;
+     * see the file header.
      */
     fastify.post("/api/events", async (request, reply) => {
       fastify.log.info(
@@ -214,7 +210,7 @@ export const createEventIngestRoutes = (
         "Event ingest: request received",
       );
 
-      // Ticket 28: operator kill switch. Flipped to false only after the SQS
+      // operator kill switch. Flipped to false only after the SQS
       // transport is observed carrying production traffic; 410 (not 404) so a
       // misconfigured sender surfaces loudly rather than looking like a bad URL.
       if (!config.EVENT_HTTP_INGEST_ENABLED) {
@@ -224,7 +220,6 @@ export const createEventIngestRoutes = (
         });
       }
 
-      // --- Authentication ---
       // Direct POST from Laravel sends the X-Internal-Key header. This is the
       // ONLY accepted credential: the `?key=` query-param fallback (SNS could
       // not send custom headers) died with the SNS path, so a leaked access
@@ -239,7 +234,7 @@ export const createEventIngestRoutes = (
           .send({ status: "error", message: "Unauthorized" });
       }
 
-      // observability-audio-quality 11: the API's error-tracker integration stamps every
+      // the API's error-tracker integration stamps every
       // outgoing HTTP call — including this one — with its own `sentry-trace` header,
       // regardless of the correlation_id already in the envelope below. READ only: this
       // service never mints that header itself and never turns it into a span (span
@@ -248,10 +243,8 @@ export const createEventIngestRoutes = (
       // doesn't already cover.
       const vendorTraceId = parseVendorTraceId(request.headers["sentry-trace"]);
 
-      // --- Parse Event ---
       const raw: unknown = request.body;
 
-      // --- Shared pipeline (seam 2) — one core for HTTP and queue transports ---
       const outcome = await ingestEnvelope(raw, {
         eventRouter,
         redis,

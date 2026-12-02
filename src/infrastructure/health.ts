@@ -24,7 +24,7 @@ export const createHealthRoutes = (
 
       const redis = getRedisClient();
       const redisCache = getCacheRedisClient();
-      // AUDIT-012 FIX: actual PING probe with timeout instead of trusting
+      // actual PING probe with timeout instead of trusting
       // status property. Both stores must answer (they are the same client
       // when no separate cache store is configured).
       let redisOk = false;

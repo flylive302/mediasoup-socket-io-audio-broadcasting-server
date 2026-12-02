@@ -9,7 +9,7 @@ const devTransport = {
     ignore: "pid,hostname",
     colorize: true,
   },
-  // msab-sentry: this transport runs in a WORKER THREAD, and Node propagates
+  // this transport runs in a WORKER THREAD, and Node propagates
   // the entry's `--import ./src/instrument.ts` into workers via execArgv. The
   // worker has no tsx loader, so instrument.ts's `./config/index.js` specifier
   // fails to resolve (ERR_MODULE_NOT_FOUND) — the logging worker dies and dev
@@ -23,7 +23,7 @@ export const logger = pino({
   level: config.LOG_LEVEL,
   // Pino only special-cases the `err` key by default, so `logger.error({ error })`
   // serializes an Error to `{}` and swallows the cause. Map `error` too so BOTH
-  // conventions produce a full stack (this cost hours on the 2026-07-06 pipe bug).
+  // conventions produce a full stack.
   serializers: {
     err: stdSerializers.err,
     error: stdSerializers.err,

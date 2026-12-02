@@ -7,7 +7,7 @@
  * - Resolution: Standard (60s interval)
  * - Metric list: see the MetricData array built in publishMetrics() below —
  *   deliberately not duplicated here, this header already drifted out of
- *   sync with the code once (ticket 32 pt.2).
+ *   sync with the code once.
  *
  * Disabled when:
  * - NODE_ENV=development
@@ -21,7 +21,7 @@ import type { RoomManager } from "@src/domains/room/roomManager.js";
 import type { WorkerManager } from "./worker.manager.js";
 
 const NAMESPACE = "FlyLive/MSAB";
-const PUBLISH_INTERVAL_MS = 60_000; // 60 seconds
+const PUBLISH_INTERVAL_MS = 60_000;
 
 // Lazy-loaded AWS SDK client (only imported when needed)
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -32,9 +32,6 @@ let sdkLoadFailed = false;
 
 let publishHandle: ReturnType<typeof setInterval> | null = null;
 
-/**
- * Initialize the AWS CloudWatch client (lazy)
- */
 async function getClient() {
   if (sdkLoadFailed) return null;
   if (cwClient) return cwClient;
@@ -82,7 +79,7 @@ interface MetricDatum {
  * which is why the `reverse_pipe_failure_rate` Terraform alarm (queried
  * with no dimensions block) read an empty stream and could never fire.
  * `treat_missing_data = "notBreaching"` made that look healthy. Fixed here
- * (ticket 32 pt.2) by routing those three through `pair()` too. The
+ * by routing those three through `pair()` too. The
  * dimensioned-vs-dimensionless assertion in cloudwatch.test.ts is what
  * stops the defect from coming back.
  */
@@ -99,9 +96,6 @@ function pair(
   ];
 }
 
-/**
- * Publish metrics to CloudWatch
- */
 async function publishMetrics(
   roomManager: RoomManager,
   workerManager: WorkerManager,
@@ -113,11 +107,9 @@ async function publishMetrics(
     const now = new Date();
     const dimensions = [{ Name: "InstanceId", Value: config.INSTANCE_ID }];
 
-    // Gather metric values
     const activeRooms = roomManager.getRoomCount();
     const workerCount = workerManager.getWorkerCount();
 
-    // Get active connections from Prometheus gauge
     const connectionsMetric = await metrics.socketConnections.get();
     const activeConnections =
       connectionsMetric.values.length > 0 && connectionsMetric.values[0]
@@ -144,7 +136,6 @@ async function publishMetrics(
       else if (v.labels.result === "failure") reverseSetupFailure = v.value;
     }
 
-    // ticket 32 pt.2: five more registry metrics bridged into CloudWatch.
     // Per the metrics-pipeline decision the Prometheus registry (metrics.ts)
     // is the single instrumentation surface — everything below reads FROM
     // the registry rather than adding a new direct read of a manager or
@@ -198,7 +189,7 @@ async function publishMetrics(
         ? Math.max(...routersPerWorkerMetric.values.map((v) => v.value))
         : 0;
 
-    // Redis degradation total (platform-security 07) — cumulative, summed
+    // Redis degradation total — cumulative, summed
     // across every subsystem/operation label combination. A sustained
     // non-zero rate means a subsystem is quietly running on fallback data.
     const redisDegradationMetric = await metrics.redisDegradations.get();
@@ -348,14 +339,10 @@ async function publishMetrics(
   }
 }
 
-/**
- * Start the CloudWatch metrics publisher
- */
 export async function startCloudWatchPublisher(
   roomManager: RoomManager,
   workerManager: WorkerManager,
 ): Promise<void> {
-  // Skip in development or when explicitly disabled
   const enabled = process.env.CLOUDWATCH_ENABLED;
   if (config.NODE_ENV === "development" || enabled === "false") {
     logger.info("CloudWatch metrics publishing disabled (development mode)");
@@ -364,7 +351,6 @@ export async function startCloudWatchPublisher(
 
   logger.info({ instanceId: config.INSTANCE_ID }, "CloudWatch metrics publisher starting");
 
-  // Publish immediately, then every 60 seconds
   await publishMetrics(roomManager, workerManager);
 
   publishHandle = setInterval(
@@ -373,9 +359,6 @@ export async function startCloudWatchPublisher(
   );
 }
 
-/**
- * Stop the CloudWatch metrics publisher
- */
 export function stopCloudWatchPublisher(): void {
   if (publishHandle) {
     clearInterval(publishHandle);

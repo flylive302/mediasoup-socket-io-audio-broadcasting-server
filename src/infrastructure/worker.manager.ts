@@ -25,7 +25,7 @@ export interface WorkerStats {
 
 export class WorkerManager {
   private readonly workers: WorkerInfo[] = [];
-  /** PERF-001: O(1) worker lookup by PID instead of O(n) array scan */
+  /** O(1) worker lookup by PID instead of O(n) array scan */
   private readonly workerByPid = new Map<number, WorkerInfo>();
   private onWorkerDied?: (workerPid: number) => void | Promise<void>;
   private expectedWorkerCount = 0;
@@ -37,7 +37,7 @@ export class WorkerManager {
   }
 
   /**
-   * F-4: keep the workers gauge live on every add/remove instead of only on
+   * keep the workers gauge live on every add/remove instead of only on
    * Prometheus scrape. A worker death + 5-9s respawn window otherwise reports a
    * stale (too-high) count between scrapes.
    */
@@ -74,7 +74,7 @@ export class WorkerManager {
   /**
    * Get the least loaded worker (by router count), enforcing MAX_ROOMS_PER_WORKER.
    *
-   * `excludePid` (prod-bugs 09 / NODE-MSAB-6): a distribution router MUST NOT
+   * `excludePid`: a distribution router MUST NOT
    * share a worker with its room's source router — mediasoup's pipeToRouter
    * creates the pipe producer with the SAME id as the source producer, and the
    * worker's channel handler registry is worker-global, so a same-worker pipe
@@ -95,7 +95,6 @@ export class WorkerManager {
     let bestWorker: WorkerInfo | null = null;
 
     for (const info of eligible) {
-      // Skip workers at capacity
       if (info.routerCount >= config.MAX_ROOMS_PER_WORKER) continue;
 
       if (!bestWorker || info.routerCount < bestWorker.routerCount) {
@@ -141,7 +140,6 @@ export class WorkerManager {
     return bestWorker.worker;
   }
 
-  /** Get the WebRtcServer associated with a worker */
   getWebRtcServer(
     worker: mediasoup.types.Worker,
   ): mediasoup.types.WebRtcServer | null {
@@ -149,19 +147,16 @@ export class WorkerManager {
     return info?.webRtcServer ?? null;
   }
 
-  /** Increment router count when a room is created on this worker */
   incrementRouterCount(worker: mediasoup.types.Worker): void {
     const info = this.workerByPid.get(worker.pid);
     if (info) info.routerCount++;
   }
 
-  /** Decrement router count when a room is destroyed */
   decrementRouterCount(worker: mediasoup.types.Worker): void {
     const info = this.workerByPid.get(worker.pid);
     if (info) info.routerCount = Math.max(0, info.routerCount - 1);
   }
 
-  /** Get stats for all active workers */
   getWorkerStats(): WorkerStats[] {
     return this.workers.map((w) => ({
       pid: w.worker.pid,
@@ -169,7 +164,6 @@ export class WorkerManager {
     }));
   }
 
-  /** Graceful shutdown */
   async shutdown(): Promise<void> {
     this.logger.info("Shutting down workers");
     for (const { worker } of this.workers) {
@@ -179,10 +173,6 @@ export class WorkerManager {
     this.workerByPid.clear();
     this.syncWorkerGauge();
   }
-
-  // ─────────────────────────────────────────────────────────────────
-  // Private Methods
-  // ─────────────────────────────────────────────────────────────────
 
   private async createWorker(index: number): Promise<void> {
     try {
@@ -276,7 +266,7 @@ export class WorkerManager {
     this.workerByPid.delete(pid);
     this.syncWorkerGauge();
 
-    // ARCH-002 FIX: Await cleanup of orphaned rooms before re-creating worker
+    // Await cleanup of orphaned rooms before re-creating worker
     if (this.onWorkerDied) {
       try {
         await this.onWorkerDied(pid);
@@ -288,7 +278,7 @@ export class WorkerManager {
       }
     }
 
-    // RT-001 FIX: Wait for OS to release ports before re-creating worker
+    // Wait for OS to release ports before re-creating worker
     // TIME_WAIT is typically 60s, but 5s is usually sufficient for port reuse
     await new Promise((resolve) => setTimeout(resolve, 5000));
 
@@ -335,7 +325,7 @@ export class WorkerManager {
 
     const availableCores = cpus().length;
 
-    // 24-cpu-pinning: core 0 is the Node.js event loop's — a worker must NEVER
+    // core 0 is the Node.js event loop's — a worker must NEVER
     // be left unpinned (floating over core 0) just because workers outnumber
     // the non-reserved cores. Round-robin over cores 1..N−1 instead: with the
     // derived count (vCPU − 1) each worker gets its own core; with an explicit

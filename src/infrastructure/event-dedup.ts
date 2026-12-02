@@ -8,9 +8,7 @@
  * redelivery — which, without this gate, re-applies blocks, revocations and
  * seat shrinks. A managed queue would only make that routine rather than rare.
  *
- * ─────────────────────────────────────────────────────────────────────────────
  * WHY THE KEY IS NOT `correlation_id` ALONE — DO NOT "SIMPLIFY" THIS
- * ─────────────────────────────────────────────────────────────────────────────
  * `correlation_id` is **request-scoped, not event-scoped**. One Laravel HTTP
  * request stamps the SAME id onto every event it emits
  * (backend/app/Support/RequestContext.php:39,71-77 →
@@ -29,7 +27,7 @@
  * MSAB gates the seat-ejection machinery on the room-broadcast copy
  * (event-router.ts, `event.room_id !== null`). Deduplicating on bare
  * `correlation_id` would therefore drop that copy and leave a blocked user
- * sitting in their seat — re-opening the exact defect ADR 0017 / room-blocks 02
+ * sitting in their seat — re-opening the exact defect ADR 0017
  * closed. Hence the key spans the whole logical envelope, not just the id.
  *
  * `timestamp` is deliberately EXCLUDED from the key: it is optional on the wire
@@ -48,7 +46,7 @@ import { config } from "@src/config/index.js";
  * more than 10× margin over that while bounding worst-case key count to
  * (event rate × 600) — at a few hundred events/minute that is a five-figure
  * key count, not a memory concern. Raise this when the queue switch lands
- * (tickets 25/26) if its visibility timeout exceeds this window.
+ * if its visibility timeout exceeds this window.
  */
 export const DEDUP_TTL_SECONDS = 600;
 
@@ -152,7 +150,7 @@ function eventFingerprint(event: LaravelEvent): string | null {
 }
 
 /**
- * Fleet-wide fan-out claim key (aws-production 22) — deliberately NOT
+ * Fleet-wide fan-out claim key — deliberately NOT
  * instance-scoped, unlike `buildDedupKey` above.
  *
  * Two redundant fan-out mechanisms exist: Laravel POSTs the same envelope to

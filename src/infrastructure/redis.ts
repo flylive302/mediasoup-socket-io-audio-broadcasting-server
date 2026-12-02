@@ -4,7 +4,7 @@ import { config } from "@src/config/index.js";
 import { logger } from "./logger.js";
 
 /**
- * Two logical stores (aws-platform-build/21):
+ * Two logical stores:
  * - DURABLE (`getRedisClient`): non-evicting, snapshotted store — in-flight
  *   money (`gifts:pending`), room/seat/block state, CAS ownership, revocation,
  *   event dedup/ordering. Configured via REDIS_*.

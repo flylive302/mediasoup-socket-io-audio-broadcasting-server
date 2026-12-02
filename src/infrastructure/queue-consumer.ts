@@ -1,18 +1,18 @@
 /**
- * SQS Queue Consumer — second transport into the event-ingest seam (ticket 26)
+ * SQS Queue Consumer — second transport into the event-ingest seam
  *
- * Pulls Laravel economy events off the msab-events FIFO queue (ticket 25,
- * shape per ADR 0029) and hands every message body to the SAME
+ * Pulls Laravel economy events off the msab-events FIFO queue
+ * (shape per ADR 0029) and hands every message body to the SAME
  * envelope-handling pipeline the HTTP route uses (`ingestEnvelope`,
  * event-ingest.ts). No second ingest path exists — transport divergence is
  * impossible to express, not merely discouraged.
  *
  * Transport semantics (how IngestOutcome maps onto the queue):
  *   ok / duplicate → deleted (one DeleteMessageBatch per receive batch, issued
- *                    after the batch is worked — ticket 10). Both are terminal: routed, or already
+ *                    after the batch is worked). Both are terminal: routed, or already
  *                    routed once (at-least-once redelivery is normal).
  *   invalid        → NOT deleted. A schema-invalid body will never succeed;
- *                    after maxReceiveCount (5, ticket 25) SQS dead-letters it
+ *                    after maxReceiveCount (5) SQS dead-letters it
  *                    for an operator instead of silently discarding it.
  *   capacity       → NOT deleted, stop working the batch. Redelivery after
  *                    the visibility timeout IS the backpressure — the burst
@@ -122,7 +122,7 @@ export class QueueConsumer {
 
       // Sequential on purpose — preserves FIFO group order within the batch.
       // Terminal messages are collected and deleted in ONE batch call once the
-      // batch is worked (ticket 10). Every exit path below flushes first, so
+      // batch is worked. Every exit path below flushes first, so
       // a stop() or capacity break still deletes what was already processed
       // (as the per-message delete did) — only the failed/unreached messages
       // redeliver.
@@ -257,7 +257,7 @@ export class QueueConsumer {
 
 /**
  * Factory honouring the inert-by-default rule: no EVENT_QUEUE_URL, no
- * consumer, production behaviour unchanged (memory: ship infra inert).
+ * consumer, production behaviour unchanged.
  */
 export function createQueueConsumer(deps: {
   eventRouter: EventRouter;

@@ -1,7 +1,3 @@
-/**
- * Prometheus-compatible metrics for observability
- * Provides both JSON metrics (/metrics) and Prometheus format (/metrics/prometheus)
- */
 import type { FastifyPluginAsync } from "fastify";
 import os from "os";
 import {
@@ -16,31 +12,23 @@ import type { WorkerManager } from "./worker.manager.js";
 import { config } from "@src/config/index.js";
 import { matchesRotatableKey, parsePreviousKeys } from "@src/shared/keyRotation.js";
 
-// Create a custom registry
 export const metricsRegistry = new Registry();
 
-// Add default Node.js metrics (memory, CPU, event loop, etc.)
 collectDefaultMetrics({ register: metricsRegistry });
 
-/**
- * Application-specific metrics
- */
 export const metrics = {
-  // Socket Connections
   socketConnections: new Gauge({
     name: "flylive_socket_connections_total",
     help: "Current number of active socket connections",
     registers: [metricsRegistry],
   }),
 
-  // Room metrics
   roomsActive: new Gauge({
     name: "flylive_rooms_active",
     help: "Number of currently active rooms",
     registers: [metricsRegistry],
   }),
 
-  // Socket event processing
   eventsTotal: new Counter({
     name: "flylive_socket_events_total",
     help: "Total number of socket events processed",
@@ -56,14 +44,12 @@ export const metrics = {
     registers: [metricsRegistry],
   }),
 
-  // Mediasoup workers
   workersActive: new Gauge({
     name: "flylive_mediasoup_workers_active",
     help: "Number of active mediasoup workers",
     registers: [metricsRegistry],
   }),
 
-  // Per-worker router count (labeled by worker PID)
   routersPerWorker: new Gauge({
     name: "flylive_mediasoup_routers_per_worker",
     help: "Number of routers per mediasoup worker",
@@ -71,7 +57,6 @@ export const metrics = {
     registers: [metricsRegistry],
   }),
 
-  // Gift processing
   giftsProcessed: new Counter({
     name: "flylive_gifts_processed_total",
     help: "Total number of gifts processed",
@@ -79,7 +64,7 @@ export const metrics = {
     registers: [metricsRegistry],
   }),
 
-  // gift-backlog-and-lag 03: lucky result delivered inline from the batch
+  // lucky result delivered inline from the batch
   // response (GIFT_LUCKY_INLINE), by outcome kind.
   giftLuckyInlineTotal: new Counter({
     name: "flylive_gift_lucky_inline_total",
@@ -88,7 +73,7 @@ export const metrics = {
     registers: [metricsRegistry],
   }),
 
-  // gift-cashback-latency 08: Laravel delivers each lucky result twice (inline in
+  // Laravel delivers each lucky result twice (inline in
   // the batch response AND through the outbox relay); MSAB shows it once. The
   // path that arrives second drops its copy and is counted here.
   giftLuckyDuplicateDroppedTotal: new Counter({
@@ -101,19 +86,18 @@ export const metrics = {
   giftBatchSize: new Histogram({
     name: "flylive_gift_batch_size",
     help: "Size of gift batches sent to Laravel",
-    labelNames: ["partition"] as const, // ticket 05
+    labelNames: ["partition"] as const,
     buckets: [1, 5, 10, 25, 50, 100],
     registers: [metricsRegistry],
   }),
 
-  // GF-006 FIX: Dead-letter queue size for alerting
+  // Dead-letter queue size for alerting
   giftDeadLetterSize: new Gauge({
     name: "flylive_gift_dead_letter_size",
     help: "Current size of the gift dead-letter queue",
     registers: [metricsRegistry],
   }),
 
-  // gift-authority-tick-fanout 04: claim-based flush + dead-letter consumer.
   giftInflightReclaimed: new Counter({
     name: "flylive_gift_inflight_reclaimed_total",
     help: "Gifts moved from this instance's in-flight list back to pending at boot",
@@ -140,7 +124,7 @@ export const metrics = {
     registers: [metricsRegistry],
   }),
 
-  // gift-authority-tick-fanout 01: pending bookings in the Redis gift buffer
+  // pending bookings in the Redis gift buffer
   // (gifts:pending). Sampled once per flush tick from GiftBuffer's own
   // pendingCount() — never more often — so booking backlog is visible in the
   // metrics pipeline without adding extra Redis round trips.
@@ -150,7 +134,7 @@ export const metrics = {
     registers: [metricsRegistry],
   }),
 
-  // gift-authority-tick-fanout 09: catalog cache health. Pushed FROM
+  // catalog cache health. Pushed FROM
   // catalogCache.ts on every successful boot/refresh (never pulled via
   // collect()) — metrics.ts must not import the gift domain, or every test
   // that imports metrics.ts for real (most of them do, unmocked) would drag
@@ -166,7 +150,7 @@ export const metrics = {
     registers: [metricsRegistry],
   }),
 
-  // gift-authority-tick-fanout 11: reserved-debit ledger wiring. Pushed from
+  // reserved-debit ledger wiring. Pushed from
   // balanceSync.ts / giftHandler.ts — same import-direction rule as above.
   giftWouldRejectTotal: new Counter({
     name: "flylive_gift_would_reject_total",
@@ -185,7 +169,7 @@ export const metrics = {
     help: "Ledger reservations refunded by TTL expiry (should stay ≈ 0)",
     registers: [metricsRegistry],
   }),
-  // ticket 12: real refusals + accepted-then-unbooked (policy/outage only).
+  // real refusals + accepted-then-unbooked (policy/outage only).
   giftRejectedTotal: new Counter({
     name: "flylive_gift_rejected_total",
     help: "gift:send taps refused by the room server before the room saw them (redis mode)",
@@ -225,7 +209,7 @@ export const metrics = {
     registers: [metricsRegistry],
   }),
 
-  // gift-authority-tick-fanout 14: the room ticker's own fan-out (`gift:batch`),
+  // the room ticker's own fan-out (`gift:batch`),
   // distinct from giftBatchSize above (the buffer's POST batch to Laravel).
   // No `roomId` label anywhere here — a live room's id is unbounded
   // cardinality for a Prometheus label set.
@@ -264,7 +248,7 @@ export const metrics = {
     registers: [metricsRegistry],
   }),
 
-  // gift-cashback-latency 01 (D0): tap → sender-sees-lucky-result, observed when
+  // tap → sender-sees-lucky-result, observed when
   // MSAB emits `lucky:result` to the sender (see domains/gift/luckyLatency.ts).
   // Unlike the two buffer/POST histograms above this is NOT a single-process
   // interval: `tapped_at` is MSAB's own `Date.now()` from the gift gate, round-
@@ -281,7 +265,7 @@ export const metrics = {
     registers: [metricsRegistry],
   }),
 
-  // Laravel API calls — observability-audio-quality 14: emitted from LaravelClient's
+  // Laravel API calls — emitted from LaravelClient's
   // post()/get() private helpers, which every call to the API already passes through.
   //
   // `endpoint`: a bounded route-template label, never a raw path — see
@@ -310,19 +294,17 @@ export const metrics = {
     registers: [metricsRegistry],
   }),
 
-  // Authentication
   authAttempts: new Counter({
     name: "flylive_auth_attempts_total",
     help: "Authentication attempts",
     // result: success, invalid_token, no_token, origin_blocked, error, redis_error
-    // (observability-audio-quality 14: corrected from a documented set of 4 — including
+    // (corrected from a documented set of 4 — including
     // "cache_hit", which is never emitted — to the 6 values actually incremented; see
     // src/auth/middleware.ts and src/auth/jwtValidator.ts)
     labelNames: ["result"] as const,
     registers: [metricsRegistry],
   }),
 
-  // Laravel Events (Redis pub/sub)
   laravelEventsReceived: new Counter({
     name: "flylive_laravel_events_received_total",
     help: "Total Laravel events received via Redis pub/sub",
@@ -358,8 +340,8 @@ export const metrics = {
   }),
 
   /**
-   * Adapter emits suppressed by the fleet-wide fan-out claim (aws-production
-   * 22). Laravel fans the same envelope to every instance AND each adapter
+   * Adapter emits suppressed by the fleet-wide fan-out claim.
+   * Laravel fans the same envelope to every instance AND each adapter
    * emit reaches the whole fleet — so exactly ONE instance may emit per
    * event. On a single-instance fleet this stays flat at zero; on an
    * N-instance fleet a healthy rate is (N−1)/N of room/user/broadcast events
@@ -373,7 +355,6 @@ export const metrics = {
     registers: [metricsRegistry],
   }),
 
-  // Laravel Events backpressure
   laravelEventsInFlight: new Gauge({
     name: "flylive_laravel_events_in_flight",
     help: "Number of Laravel events currently being processed",
@@ -388,7 +369,6 @@ export const metrics = {
     registers: [metricsRegistry],
   }),
 
-  // Socket registration
   socketRegistrationFailures: new Counter({
     name: "flylive_socket_registration_failures_total",
     help: "Total socket registration failures (Redis unreachable during auth)",
@@ -452,7 +432,7 @@ export const metrics = {
     registers: [metricsRegistry],
   }),
 
-  // platform-security 01: a media operation arrived for a room the socket
+  // a media operation arrived for a room the socket
   // never joined. Every real client awaits the room:join ack before creating a
   // transport, and both recovery routes re-join first — so the steady state is
   // ZERO. A sustained non-zero rate is either a broken client build or someone
@@ -468,7 +448,7 @@ export const metrics = {
     registers: [metricsRegistry],
   }),
 
-  // platform-security 05: the in-process global per-socket event budget
+  // the in-process global per-socket event budget
   // (src/infrastructure/socketEventBudget.ts) rejected an event. Steady
   // state should be ~zero — every real client stays inside the configured
   // burst/refill (sized off the join-burst and gift-allowance floors). A
@@ -481,7 +461,7 @@ export const metrics = {
     registers: [metricsRegistry],
   }),
 
-  // platform-security 07: a Redis operation failed and the caller continued
+  // a Redis operation failed and the caller continued
   // with a default/empty value. ~20 such sites across ~15 files degrade this
   // way — deliberately, so a Redis blip never takes the room down — but most
   // only LOGGED it, which means a sustained outage was visible to log
@@ -503,7 +483,7 @@ export const metrics = {
     registers: [metricsRegistry],
   }),
 
-  // aws-production/23: room origin-ownership transfers, as seen by the HOLDER.
+  // room origin-ownership transfers, as seen by the HOLDER.
   // `kind` is a closed set: "reclaimed" (the owner's claim expired with no
   // rival and was atomically re-taken — a stall self-heal; signals the process
   // paused past the CAS TTL) and "stepped_down" (a rival claimed during the
@@ -517,7 +497,7 @@ export const metrics = {
     registers: [metricsRegistry],
   }),
 
-  // observability-audio-quality 01: the live distribution of the SFU's own
+  // the live distribution of the SFU's own
   // 0–10 audio quality score across the fleet. Higher is better, so the
   // interesting tail is the LOW end — alarm on p01/p10, not on p90.
   //
@@ -527,7 +507,7 @@ export const metrics = {
   // `instance` are process-wide. NEVER add a room, user, consumer, producer
   // or `source` (mic/music) label here — per-listener series at target
   // concurrency produce a series count no monitoring plan absorbs. Room- and
-  // user-scoped detail goes to the log stream instead (ticket 03).
+  // user-scoped detail goes to the log stream instead.
   //
   // Written ONLY by qualityPublisher.ts, which resets before each tick so a
   // direction that went quiet stops publishing rather than freezing its last
@@ -553,7 +533,7 @@ export const metrics = {
     registers: [metricsRegistry],
   }),
 
-  // observability-audio-quality 02: the deep RTP statistics that say WHY the
+  // the deep RTP statistics that say WHY the
   // score above was low — a network problem looks different from a device
   // problem. Polled per leg by rtpStatisticsSweeper.ts, published by the same
   // tick as the score.
@@ -618,8 +598,7 @@ export const metrics = {
     registers: [metricsRegistry],
   }),
 
-  // ticket 32 part 3: the broadcast transcoder (HLS/LL-HLS) had zero
-  // instrumentation. Each FFmpeg child is one transcoder encoding a Room's
+  // Each FFmpeg child is one transcoder encoding a Room's
   // mix; CPU on the box scales with how many are running concurrently, so
   // this gauge is the primary saturation signal for that resource.
   hlsPublishersActive: new Gauge({
@@ -673,16 +652,12 @@ export const metrics = {
   }),
 };
 
-/**
- * Metrics Fastify routes plugin
- */
 export const createMetricsRoutes = (
   roomManager: RoomManager,
   workerManager: WorkerManager,
 ): FastifyPluginAsync => {
   return async (fastify) => {
-    // AUDIT-008 FIX: Require X-Internal-Key for all metrics endpoints
-    // Prometheus format endpoint
+    // Require X-Internal-Key for all metrics endpoints
     fastify.get("/metrics/prometheus", async (request, reply) => {
       const internalKey = request.headers["x-internal-key"] as string | undefined;
       if (!matchesRotatableKey(internalKey, config.LARAVEL_INTERNAL_KEY, parsePreviousKeys(config.LARAVEL_INTERNAL_KEY_PREVIOUS))) {
@@ -738,7 +713,7 @@ export const createMetricsRoutes = (
 /**
  * Update per-worker Prometheus gauges.
  *
- * Exported (ticket 32 pt.2) so cloudwatch.ts can call this same refresh path
+ * Exported so cloudwatch.ts can call this same refresh path
  * before reading `routersPerWorker` — the gauge is otherwise only refreshed
  * as a side effect of a `/metrics/prometheus` scrape, which the CloudWatch
  * publisher's own 60s tick does not perform. Idempotent: safe to call more

@@ -4,7 +4,7 @@ import { config } from "@src/config/index.js";
 import { logger } from "@src/infrastructure/logger.js";
 
 /**
- * F-44: sliding-window rate limiter.
+ * sliding-window rate limiter.
  *
  * The previous fixed-window (`INCR` + `EXPIRE NX`) allowed a 2× burst across a
  * window boundary (`limit` requests at t=59s and another `limit` at t=61s).
@@ -86,7 +86,7 @@ export class RateLimiter {
       );
       return allowed === 1;
     } catch (err) {
-      // F-44: explicit, configurable fail-policy. Default (RATE_LIMIT_FAIL_OPEN
+      // explicit, configurable fail-policy. Default (RATE_LIMIT_FAIL_OPEN
       // = false) preserves the prior production behavior of denying on a Redis
       // error; flipping it to true aligns with jwtValidator's fail-open.
       logger.error(

@@ -1,6 +1,5 @@
 /**
- * Instance heartbeat — keeps THIS box present in Laravel's placement registry
- * (aws-production/24 follow-up).
+ * Instance heartbeat — keeps THIS box present in Laravel's placement registry.
  *
  * Why: `InstanceHealthRegistry` was fed only by room-status posts. A freshly
  * booted box has no rooms → never posts → is invisible to placement → never

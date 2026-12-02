@@ -36,7 +36,7 @@ export interface BootstrapResult {
   server: FastifyInstance;
   io: Server;
   subClient: Redis;
-  /** Ticket 26: null unless EVENT_QUEUE_URL is set (inert until cutover). */
+  /** null unless EVENT_QUEUE_URL is set (inert until cutover). */
   queueConsumer: QueueConsumer | null;
   roomManager: RoomManager;
   workerManager: WorkerManager;
@@ -52,7 +52,6 @@ export interface BootstrapResult {
 }
 
 export async function bootstrapServer(): Promise<BootstrapResult> {
-  // Configure HTTPS if certificates are provided
   const httpsOptions =
     config.SSL_KEY_PATH && config.SSL_CERT_PATH
       ? {
@@ -97,7 +96,7 @@ export async function bootstrapServer(): Promise<BootstrapResult> {
     // cannot service the WS read or emit a PONG. The previous 5s/5s tuning
     // declared such a client dead in ~10s, so every short background blip ran
     // the disconnect-driven full leave and the user had to rebuild + rejoin on
-    // return (audit `13-fe-background-audio-pwa.md` §3a). At socket.io's
+    // return. At socket.io's
     // documented defaults (25s interval / 20s timeout) a frozen-then-resumed
     // client within ~40s is never declared dead → its seat + presence are
     // retained and there is no visible reconnect. This is the highest-leverage
@@ -115,7 +114,7 @@ export async function bootstrapServer(): Promise<BootstrapResult> {
     // The ~45 s hard-kill linger quoted above is now ~85 s worst case.
     pingInterval: config.SOCKET_PING_INTERVAL_MS,
     pingTimeout: config.SOCKET_PING_TIMEOUT_MS,
-    // platform-security 04: bound inbound messages. Socket.IO's default is
+    // bound inbound messages. Socket.IO's default is
     // 1 MB per message — roughly 250x anything legitimate sends, and nobody
     // chose it. Derived, not guessed: the largest real payload is
     // `user:profileSync` at ~3-4 KB (badge slots are tiered 6/9/12; name and
@@ -148,14 +147,13 @@ export async function bootstrapServer(): Promise<BootstrapResult> {
   const appContext = await initializeSocket(io, durableClient, pubClient);
   const { roomManager, workerManager, giftHandler, autoCloseJob, eventRouter, statusCoalescer } = appContext;
 
-  // gift-authority-tick-fanout 14: wire the room ticker ONCE here, not per
+  // wire the room ticker ONCE here, not per
   // gift tap / per routed event — `appContext` is the single mutated-in-place
   // object every caller shares, so `appContext.cascadeRelay` below is always
   // read live even though CASCADE_ENABLED wiring (a few lines down) happens
   // after this call.
   initRoomTicker(io, appContext);
 
-  // SFU Cascade — conditionally wire coordinator and relay.
   // DURABLE, not cache: `cascade:room:{id}:owner` is a CAS lock. `refreshOwnership`
   // renews it under a `GET == ARGV[1]` guard, so an evicted key cannot be reclaimed
   // by its own holder — a rival instance's SETNX then wins and both believe they own
@@ -183,7 +181,7 @@ export async function bootstrapServer(): Promise<BootstrapResult> {
     logger.info("SFU cascade services wired (CASCADE_ENABLED=true)");
   }
 
-  // F-67: reconcile any revocations whose real-time SNS emit this instance missed.
+  // reconcile any revocations whose real-time SNS emit this instance missed.
   // DURABLE, not cache: this writes `auth:user_revoked:*` and its `msab:revocation_poll:since`
   // cursor. `auth/middleware.ts` reads that key off the DURABLE client, and
   // `EventRouter.writeRevocationKey` writes it there too. On a cache store these
@@ -196,19 +194,16 @@ export async function bootstrapServer(): Promise<BootstrapResult> {
   );
   revocationPoller.start();
 
-  // Register health check
   await fastify.register(createHealthRoutes(workerManager));
 
-  // Register metrics
   await fastify.register(createMetricsRoutes(roomManager, workerManager));
 
-  // Register event ingest (Laravel → MSAB via SNS/HTTP).
   // DURABLE, not cache: `msab:ingest:dedup:*` is the at-least-once dedup gate
   // (see event-dedup.ts). It is an idempotency guard, and an evict-freely store
   // silently turns "exactly once" back into "at least once" under memory pressure.
   await fastify.register(createEventIngestRoutes(eventRouter, durableClient));
 
-  // Ticket 26: SQS queue consumer — the second transport into the SAME ingest
+  // SQS queue consumer — the second transport into the SAME ingest
   // seam. Null unless EVENT_QUEUE_URL is set (inert until cutover). Started by
   // index.ts after listen; stopped first in graceful shutdown.
   const queueConsumer = createQueueConsumer({
@@ -219,10 +214,8 @@ export async function bootstrapServer(): Promise<BootstrapResult> {
     redis: durableClient,
   });
 
-  // Register admin routes (drain mode, status)
   await fastify.register(createAdminRoutes(roomManager));
 
-  // Register internal API routes (SFU cascade)
   await fastify.register(
     createInternalRoutes({
       roomManager,

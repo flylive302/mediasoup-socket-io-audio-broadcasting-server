@@ -26,7 +26,6 @@ import { Errors } from "@src/shared/errors.js";
  * fail-policy question — no RATE_LIMIT_FAIL_OPEN-style knob here, on
  * purpose.
  *
- * ── Sizing ──────────────────────────────────────────────────────────────
  * Must be burst-tolerant — a flat per-second rate is WRONG and throttles
  * real users. Two measured floors, both must clear with headroom:
  *
@@ -56,7 +55,7 @@ import { Errors } from "@src/shared/errors.js";
  *     seat reaction        1/1.5s = 0.67/s
  *     DM typing             1/2s = 0.5/s
  *     audioPlayer:stateUpdate      = 0.5/s (frontend setInterval, 2000ms)
- *     videoPlayer:heartbeat        = 0.5/s (room-video-player/02, Controller only, 2000ms)
+ *     videoPlayer:heartbeat        = 0.5/s (Controller only, 2000ms)
  *                                  ─────────
  *                            total ≈ 14.2/s
  *   SOCKET_EVENT_BUDGET_REFILL_PER_SECOND=20 clears both:

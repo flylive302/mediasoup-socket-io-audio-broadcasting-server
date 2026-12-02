@@ -1,5 +1,5 @@
 /**
- * Crash-path shutdown sequence (msab-load-stability 07).
+ * Crash-path shutdown sequence.
  *
  * Both `uncaughtException` and the unhandled-rejection circuit breaker route
  * here — one crash behavior. Unlike the SIGTERM/SIGINT graceful path this

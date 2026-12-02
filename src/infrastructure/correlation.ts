@@ -74,9 +74,6 @@ export function setVendorTraceId(vendorTraceId: string): void {
   if (store) store.vendorTraceId = vendorTraceId;
 }
 
-/**
- * The current ambient vendor trace id, or undefined when none was read for this operation.
- */
 export function currentVendorTraceId(): string | undefined {
   return storage.getStore()?.vendorTraceId;
 }

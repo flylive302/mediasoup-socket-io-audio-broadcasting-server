@@ -1,5 +1,5 @@
 /**
- * Unhandled-rejection circuit breaker (aws-production/35).
+ * Unhandled-rejection circuit breaker.
  *
  * Counter-based: tolerate transient rejections, crash only when they are
  * systemic (>= threshold within the sliding window). Extracted from index.ts

@@ -19,8 +19,6 @@ import { config } from "@src/config/index.js";
 import { logger } from "./logger.js";
 import { matchesRotatableKey, parsePreviousKeys } from "@src/shared/keyRotation.js";
 
-// ─── Drain State ────────────────────────────────────────────────────
-
 /** Honest outcome of a completed drain — see DrainReport. */
 export type DrainOutcome = "all_rooms_closed" | "timeout";
 
@@ -34,7 +32,7 @@ export interface DrainReport {
   roomsStillOpen: number;
   durationMs: number;
   /**
-   * Cumulative re-pin totals when the affinity re-pin loop ran (aws-production/20),
+   * Cumulative re-pin totals when the affinity re-pin loop ran,
    * null when it didn't (affinity off / no client registered). Purely additive —
    * never changes what `outcome` means.
    */
@@ -50,7 +48,7 @@ export interface RepinSummary {
 }
 
 /**
- * The slice of LaravelClient the drain re-pin loop needs (aws-production/20).
+ * The slice of LaravelClient the drain re-pin loop needs.
  * Registered from the composition root so this module stays free of a direct
  * LaravelClient construction dependency.
  */
@@ -87,12 +85,8 @@ let drainTimeoutHandle: ReturnType<typeof setTimeout> | null = null;
 let drainPollHandle: ReturnType<typeof setInterval> | null = null;
 let lastDrainReport: DrainReport | null = null;
 
-// Callbacks
 let onDrainComplete: ((report: DrainReport) => void) | null = null;
 
-/**
- * Check if the instance is currently draining
- */
 export function isDraining(): boolean {
   return draining;
 }
@@ -148,7 +142,7 @@ export function startDrain(
     "🔄 Drain mode activated — rejecting new connections, waiting for rooms to close",
   );
 
-  // aws-production/20: under affinity, drain MOVES rooms (re-pins them to
+  // under affinity, drain MOVES rooms (re-pins them to
   // healthy instances via Laravel) instead of only waiting them out. Runs
   // beside the poll/timeout machinery and never blocks or alters it — a
   // Laravel outage degrades drain back to exactly its pre-affinity behavior.
@@ -157,7 +151,6 @@ export function startDrain(
     void runRepinLoop(repinClient);
   }
 
-  // Poll room count every 5 seconds
   drainPollHandle = setInterval(() => {
     const roomCount = roomManager.getRoomCount();
     logger.info({ roomCount }, "Drain poll: checking active rooms");
@@ -167,7 +160,6 @@ export function startDrain(
     }
   }, 5_000);
 
-  // Force-drain timeout
   drainTimeoutHandle = setTimeout(() => {
     const roomsStillOpen = roomManager.getRoomCount();
     logger.warn(
@@ -179,7 +171,7 @@ export function startDrain(
 }
 
 /**
- * The affinity drain re-pin loop (aws-production/20). Marks this instance
+ * The affinity drain re-pin loop. Marks this instance
  * draining in Laravel's placement registry (so nothing re-pins ONTO it —
  * including a peer draining at the same time), then pulls bounded re-pin
  * batches until Laravel reports none of our rooms remain, progress stalls
@@ -262,7 +254,6 @@ function completeDrain(outcome: DrainOutcome, roomsStillOpen: number): void {
 
   drained = true;
 
-  // Clear timers
   if (drainPollHandle) {
     clearInterval(drainPollHandle);
     drainPollHandle = null;
@@ -316,12 +307,8 @@ export function resetDrain(): void {
   }
 }
 
-// ─── Auth ───────────────────────────────────────────────────────────
-
 /**
- * Shared X-Internal-Key check for all admin routes below. Pure extraction
- * of the guard that used to be duplicated inline in each handler — same
- * mechanism (rotation-overlap key match), same env vars.
+ * Shared X-Internal-Key check for all admin routes below.
  */
 function isAuthorizedAdmin(request: FastifyRequest): boolean {
   const internalKey = request.headers["x-internal-key"] as string | undefined;
@@ -332,16 +319,10 @@ function isAuthorizedAdmin(request: FastifyRequest): boolean {
   );
 }
 
-// ─── Fastify Admin Routes ───────────────────────────────────────────
-
 export const createAdminRoutes = (
   roomManager: RoomManager,
 ): FastifyPluginAsync => {
   return async (fastify) => {
-    /**
-     * POST /admin/drain
-     * Enter drain mode. Requires X-Internal-Key header.
-     */
     fastify.post("/admin/drain", async (request, reply) => {
       if (!isAuthorizedAdmin(request)) {
         return reply.code(401).send({ status: "error", message: "Unauthorized" });
@@ -358,7 +339,6 @@ export const createAdminRoutes = (
         });
       }
 
-      // Parse optional timeout from query
       const query = request.query as { timeout?: string };
       const timeoutSec = query.timeout ? parseInt(query.timeout, 10) : 600;
       const timeoutMs = timeoutSec * 1000;
@@ -395,7 +375,7 @@ export const createAdminRoutes = (
 
       resetDrain();
 
-      // aws-production/20: return the instance to Laravel's placement pool.
+      // return the instance to Laravel's placement pool.
       // Fire-and-forget — a failure here self-heals on the next drain cycle
       // and must not fail the undrain itself.
       if (wasDraining && repinClient) {
