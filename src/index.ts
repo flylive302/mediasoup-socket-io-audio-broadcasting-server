@@ -14,14 +14,13 @@ import { waitForActiveDisconnects } from "./socket/index.js";
 import { startGiftFlags, stopGiftFlags } from "./domains/gift/flags.js";
 import { startGiftCatalog, stopGiftCatalog } from "./domains/gift/catalogCache.js";
 
-// ─── Module-Level Shutdown Reference ─────────────────────────────
-// msab-load-stability 07: crash paths (uncaughtException, rejection breaker)
+// Module-Level Shutdown Reference
+// crash paths (uncaughtException, rejection breaker)
 // no longer reuse the graceful drain — they route into the dedicated bounded
 // crash-shutdown sequence. Set after bootstrap so the process error handlers
 // can invoke it; SIGTERM/SIGINT keep the graceful drain defined in start().
 let crashShutdownFn: ((reason: string) => Promise<void>) | null = null;
 
-// ─── Sentry crash-path helpers ───────────────────────────────────
 // Telemetry must never be able to stop the process from exiting, so every
 // Sentry call on a crash path goes through one of these. They swallow
 // everything — the handlers below are `async`, and a throw escaping one of
@@ -77,7 +76,7 @@ const start = async () => {
     // Validate config and connect to Redis early
     const durableRedisClient = getRedisClient();
 
-    // gift-authority-tick-fanout 03: runtime flag source, refreshed from the
+    // runtime flag source, refreshed from the
     // durable Redis client every GIFT_FLAGS_REFRESH_MS. Ships inert — nothing
     // reads getGiftFlags()/the typed getters yet.
     startGiftFlags(durableRedisClient, logger);
@@ -85,11 +84,11 @@ const start = async () => {
     const { server, io, subClient, queueConsumer, roomManager, workerManager, giftHandler, autoCloseJob, revocationPoller, statusCoalescer, presenceService, laravelClient } =
       await bootstrapServer();
 
-    // gift-authority-tick-fanout 09: boot fetch + TTL refresh for the room
+    // boot fetch + TTL refresh for the room
     // server's gift catalog cache. Never blocks start — see catalogCache.ts.
     startGiftCatalog(laravelClient, logger);
 
-    // aws-production/24 follow-up: announce this box to Laravel's placement
+    // announce this box to Laravel's placement
     // registry every 15s, so an idle fresh instance can receive rooms.
     const instanceHeartbeat = startInstanceHeartbeat(laravelClient);
 
@@ -112,22 +111,21 @@ const start = async () => {
     // Start CloudWatch metrics publisher (disabled in dev)
     await startCloudWatchPublisher(roomManager, workerManager);
 
-    // Ticket 26: start the SQS event consumer (null unless EVENT_QUEUE_URL is
+    // start the SQS event consumer (null unless EVENT_QUEUE_URL is
     // set — inert until cutover). After listen, so the instance is reachable
     // before it starts applying events.
     queueConsumer?.start();
 
-    // observability-audio-quality 01: republish the fleet audio-quality
+    // republish the fleet audio-quality
     // percentiles on their own interval. Started after initializeConfig() has
     // resolved INSTANCE_ID, which the publisher reads per tick as a label.
     startQualitySampler();
 
-    // observability-audio-quality 02: poll every live client leg for packet
+    // poll every live client leg for packet
     // loss, jitter and RTT on its own, slower interval. Separate from the
     // sampler above because this one costs a worker round trip PER LEG.
     startRtpStatisticsSweeper(roomManager);
 
-    // Graceful Shutdown Logic
     let isShuttingDown = false;
 
     const gracefulShutdown = async (signal: string) => {
@@ -159,7 +157,7 @@ const start = async () => {
       }, timeoutMs);
 
       try {
-        // 0. Ticket 26: stop pulling queue messages FIRST — polling stops,
+        // 0. stop pulling queue messages FIRST — polling stops,
         // the in-flight batch finishes routing (milliseconds), and everything
         // undeleted redelivers to a healthy instance. Runs well inside the
         // same F-5 ceiling below.
@@ -194,19 +192,19 @@ const start = async () => {
         // 2. Close Socket.IO (disconnect remaining clients)
         io.close();
 
-        // F-7: io.close() fired `disconnect` for every remaining socket; those
+        // io.close() fired `disconnect` for every remaining socket; those
         // handlers run async and touch the room clusters. Await them (bounded)
         // BEFORE workerManager.shutdown() tears those clusters down, so
         // transports close cleanly. Bound stays well under the F-5 ceiling.
         await waitForActiveDisconnects(15_000);
 
-        // 3. Stop auto-close job + F-34 ownership heartbeat + revocation poller
+        // 3. Stop auto-close job + ownership heartbeat + revocation poller
         autoCloseJob.stop();
         roomManager.stopOwnershipHeartbeat();
         revocationPoller.stop();
         presenceService.stop();
 
-        // realtime-02: stop the status coalescer AFTER the heartbeat so no new
+        // stop the status coalescer AFTER the heartbeat so no new
         // entries can be buffered, then flush whatever is pending to Laravel.
         await statusCoalescer.stop();
 
@@ -305,7 +303,6 @@ const start = async () => {
   }
 };
 
-// ─── Process Error Handlers ──────────────────────────────────────
 // Counter-based circuit breaker: tolerate transient rejections,
 // only exit if errors are systemic (5 within 30 seconds).
 
@@ -326,7 +323,7 @@ const REJECTION_FLUSH_MS = 5_000;
 process.on("unhandledRejection", async (err) => {
   const verdict = rejectionBreaker.record(err, Date.now());
 
-  // aws-production/35: Redis failover-window rejections (command timeouts,
+  // Redis failover-window rejections (command timeouts,
   // connection-closed, max-retries) are a known self-healing degradation —
   // they must not convert a ~40s Redis blip into a full socket drop. Logged
   // and captured, but excluded from the crash threshold.

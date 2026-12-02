@@ -2,7 +2,6 @@ import type * as mediasoup from "mediasoup";
 import { config } from "./index.js";
 
 export const mediasoupConfig = {
-  // Worker settings
   worker: {
     rtcMinPort: config.MEDIASOUP_RTC_MIN_PORT,
     rtcMaxPort: config.MEDIASOUP_RTC_MAX_PORT,
@@ -27,7 +26,7 @@ export const mediasoupConfig = {
         channels: 2,
         parameters: {
           useinbandfec: 1, // Forward error correction
-          // Discontinuous transmission advertised (cost-and-speed-tuning 03).
+          // Discontinuous transmission advertised.
           // The client mic producer turns it on via `opusDtx: true` and music
           // keeps it off — the producer's own codec parameters are what
           // mediasoup and consumers act on, so this is the default, not a
@@ -42,7 +41,6 @@ export const mediasoupConfig = {
     ] as unknown as mediasoup.types.RtpCodecCapability[],
   },
 
-  // WebRTC Transport settings
   webRtcTransport: {
     listenInfos: [
       {
@@ -57,17 +55,16 @@ export const mediasoupConfig = {
       },
     ] as mediasoup.types.TransportListenInfo[],
 
-    // Bandwidth settings (Audio-only optimization).
     // 128k lets BWE start at full audio quality immediately instead of
     // ramping up from a degraded first few seconds (64k start showed up as
-    // "weak audio" at speak start — 2026-07-10 audio review).
+    // "weak audio" at speak start).
     initialAvailableOutgoingBitrate: 128000,
   } as mediasoup.types.WebRtcTransportOptions,
 
   // Max incoming bitrate per transport (applied via setMaxIncomingBitrate after creation)
   // 256k = DJ transport worst case: stereo music producer at 128k target +
   // the DJ's own voice mic (capped client-side at 96k mono via codecOptions,
-  // raised from 64k on 2026-08-23) + FEC/overhead headroom. Was 192k, which
+  // raised from 64k) + FEC/overhead headroom. Was 192k, which
   // starved the music once the mic cap went up.
   maxIncomingBitrate: 256000,
 

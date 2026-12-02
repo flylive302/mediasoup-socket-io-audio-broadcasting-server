@@ -1,13 +1,6 @@
 /**
  * JWT Validator — Local HMAC-SHA256 signature verification
  * Replaces the HTTP-based SanctumValidator for zero-latency auth
- *
- * Flow:
- *   1. Decode JWT (header.payload.signature)
- *   2. Verify HMAC-SHA256 signature with shared secret
- *   3. Check expiry (exp claim)
- *   4. Parse payload through Zod UserSchema
- *   5. Optional: Check Redis revocation list
  */
 import { createHmac, timingSafeEqual } from "node:crypto";
 import type { Redis } from "ioredis";
@@ -19,18 +12,13 @@ import { hashToken } from "@src/shared/crypto.js";
 import { parsePreviousKeys } from "@src/shared/keyRotation.js";
 import { metrics } from "@src/infrastructure/metrics.js";
 
-/**
- * Base64URL decode (RFC 7515)
- */
 function base64UrlDecode(input: string): Buffer {
-  // Replace URL-safe chars and add padding
   const base64 = input.replace(/-/g, "+").replace(/_/g, "/");
   const padded = base64 + "=".repeat((4 - (base64.length % 4)) % 4);
   return Buffer.from(padded, "base64");
 }
 
 /**
- * Verify a JWT and extract the user payload.
  * Uses HMAC-SHA256 with timing-safe comparison to prevent timing attacks.
  *
  * @returns The validated User or null if verification fails
@@ -178,7 +166,7 @@ export async function verifyJwt(
   // allowing a recently-revoked token during a Redis blip rather than
   // blocking ALL users; JWT_REVOCATION_FAIL_OPEN=false flips that trade-off.
   //
-  // platform-security 06 — residual risk, do NOT "fix" here (separate
+  // residual risk, do NOT "fix" here (separate
   // decision): this check runs ONLY at socket CONNECT time, as connection
   // middleware (see src/auth/middleware.ts), with NO periodic revalidation
   // for the life of the connection. So even on the fail-CLOSED setting, a
@@ -252,7 +240,7 @@ export async function verifyJwt(
 /**
  * Claims whose VALUES may be written to logs on a payload-validation failure.
  *
- * This is an allowlist on purpose (open-loops §15). It replaced a denylist that
+ * This is an allowlist on purpose. It replaced a denylist that
  * stripped `email`/`phone` and logged everything else — under which any claim
  * Laravel adds to the JWT later would start being logged silently, by default.
  * Now a new claim is private until it is opted in here.

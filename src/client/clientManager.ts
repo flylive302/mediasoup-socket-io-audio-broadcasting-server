@@ -9,8 +9,7 @@ export interface ClientData {
   isSpeaker: boolean;
   joinedAt: number;
   device?: object;
-  // Mediasoup tracking
-  // dj-talk-over/01: keyed by `source` ("mic" | "music"), not mediasoup `kind`
+  // keyed by `source` ("mic" | "music"), not mediasoup `kind`
   // — both audio kinds are "audio", so keying by kind let a music producer
   // silently overwrite the mic entry. Re-keyed so mic + music coexist.
   producers: Map<string, string>; // source -> producerId
@@ -20,7 +19,7 @@ export interface ClientData {
 
 export class ClientManager {
   private readonly clients = new Map<string, ClientData>();
-  /** PERF-006: Room-indexed secondary structure for O(1) room lookup */
+  /** Room-indexed secondary structure for O(1) room lookup */
   private readonly roomClients = new Map<string, Set<string>>(); // roomId → socketIds
 
   addClient(socket: Socket): void {
@@ -42,9 +41,7 @@ export class ClientManager {
   }
 
   /**
-   * Remove a client.
-   *
-   * F-41: a `connectionStateRecovery` resume re-runs `io.on("connection")` and
+   * a `connectionStateRecovery` resume re-runs `io.on("connection")` and
    * calls `addClient` with the SAME socket.id while the original disconnect
    * handler is still draining asynchronously. If `expected` is supplied, the
    * delete only happens when the live entry is still the exact object the
@@ -70,7 +67,7 @@ export class ClientManager {
 
   /**
    * Distinct user ids with at least one socket connected to THIS instance.
-   * dm-realtime-platform/07: drives the presence sweep's per-instance
+   * drives the presence sweep's per-instance
    * re-EXPIRE — ClientManager tracking is instance-local by design, so each
    * MSAB instance only refreshes TTLs for users it actually holds sockets for.
    */
@@ -83,14 +80,12 @@ export class ClientManager {
   }
 
   /**
-   * Update client's room and maintain the room index.
-   * PERF-006: Must be called instead of directly setting client.roomId
+   * Must be called instead of directly setting client.roomId
    */
   setClientRoom(socketId: string, roomId: string): void {
     const client = this.clients.get(socketId);
     if (!client) return;
 
-    // Remove from old room index
     if (client.roomId) {
       const oldSet = this.roomClients.get(client.roomId);
       if (oldSet) {
@@ -108,10 +103,8 @@ export class ClientManager {
     client.consumers.clear();
     client.isSpeaker = false;
 
-    // Set new room
     client.roomId = roomId;
 
-    // Add to new room index
     let roomSet = this.roomClients.get(roomId);
     if (!roomSet) {
       roomSet = new Set();
@@ -121,8 +114,7 @@ export class ClientManager {
   }
 
   /**
-   * Clear client's room assignment and remove from room index.
-   * ROOM-BL-002 FIX: Used on explicit room:leave (client stays connected but leaves room)
+   * Used on explicit room:leave (client stays connected but leaves room)
    */
   clearClientRoom(socketId: string): void {
     const client = this.clients.get(socketId);
@@ -145,8 +137,7 @@ export class ClientManager {
   }
 
   /**
-   * Get all clients in a specific room.
-   * PERF-006: O(roomSize) instead of O(totalClients)
+   * O(roomSize) instead of O(totalClients)
    */
   getClientsInRoom(roomId: string): ClientData[] {
     const socketIds = this.roomClients.get(roomId);
@@ -160,8 +151,6 @@ export class ClientManager {
   }
 
   /**
-   * Resolve a user's socket id(s) **within a specific room**.
-   *
    * Used for targeted, room-scoped delivery (e.g. the owner force-take's
    * `audioPlayer:revoked`, which must reach exactly the displaced DJ's sockets
    * in this room and never leak to other participants). A user may have

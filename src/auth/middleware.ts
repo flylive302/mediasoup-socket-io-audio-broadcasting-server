@@ -13,8 +13,8 @@ export async function authMiddleware(
   socket: Socket,
   next: (err?: Error) => void,
 ) {
-  // ── GATE: Validate origin ──────────────────────────────
-  // F-63: require an allowlisted Origin header. Every legitimate client is
+  // GATE
+  // require an allowlisted Origin header. Every legitimate client is
   // WebView-backed: the PWA/web in the browser (Origin: https://app.flyliveapp.com)
   // and the Capacitor native shell, whose Android WebView reports
   // Origin: https://localhost (iOS: capacitor://localhost) — all must be in
@@ -31,7 +31,7 @@ export async function authMiddleware(
     return next(new Error(Errors.ORIGIN_NOT_ALLOWED));
   }
 
-  // ── GATE: Extract token ────────────────────────────────
+  // GATE
   const token =
     socket.handshake.auth.token || socket.handshake.headers["authorization"];
 
@@ -41,10 +41,9 @@ export async function authMiddleware(
     return next(new Error(Errors.AUTH_REQUIRED));
   }
 
-  // Handle "Bearer " prefix if present in header
   const cleanToken = token.replace(/^Bearer\s+/i, "");
 
-  // ── EXECUTE: Verify JWT ────────────────────────────────
+  // EXECUTE
   const redis = getRedisClient();
 
   try {
@@ -59,7 +58,7 @@ export async function authMiddleware(
       return next(new Error(Errors.INVALID_CREDENTIALS));
     }
 
-    // ticket 10: adopt the handshake-supplied correlation id (or mint one) so every
+    // adopt the handshake-supplied correlation id (or mint one) so every
     // subsequent log line for this socket — starting with the two below — carries it.
     // resolveCorrelationId is the same validation `createHandler`/`createSimpleHandler`
     // already run against `socket.data.correlationId`; resolving here means the value
@@ -73,7 +72,7 @@ export async function authMiddleware(
     // XP so reconnects don't show stale (usually level-1) badges. Fail-open.
     const user = await overlayUserXp(redis, logger, jwtUser);
 
-    // Attach user to socket (no token stored — AUTH-004)
+    // Attach user to socket (no token stored)
     socket.data = { user, correlationId } as AuthSocketData;
 
     // Log only safe user properties

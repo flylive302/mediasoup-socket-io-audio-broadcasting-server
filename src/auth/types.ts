@@ -1,13 +1,8 @@
-/**
- * User data structure with runtime validation
- * Zod schema is the source of truth; TypeScript type is derived from it
- */
 import { z } from "zod";
 import type { RollingWindow } from "@src/shared/rollingWindow.js";
 import type { RoomRoleTag } from "@src/domains/room/room-role.js";
 
 /**
- * Zod schema for validating user data from JWT payload or API responses.
  * All fields must match what Laravel embeds in the JWT.
  */
 export const UserSchema = z.object({
@@ -35,7 +30,7 @@ export const UserSchema = z.object({
   isSpeaker: z.boolean().default(false),
   badge_slot_limit: z.number().default(6),
   /**
-   * gift-authority-tick-fanout 09: additive policy claims minted by the
+   * additive policy claims minted by the
    * backend (MsabJwtService). Absent on older tokens (pre-rollout, or during
    * a rolling deploy) — default to level 0 / not VIP so an old token still
    * passes validation and simply carries the safest policy inputs.
@@ -53,7 +48,6 @@ export const UserSchema = z.object({
     .default([]),
 });
 
-/** User type derived from Zod schema */
 export type User = z.infer<typeof UserSchema>;
 
 export interface AuthSocketData {
@@ -62,8 +56,8 @@ export interface AuthSocketData {
   /**
    * Correlation identifier supplied at the socket handshake, or minted by
    * `authMiddleware` (via `resolveCorrelationId`) when none was supplied or the
-   * supplied value failed validation. Always set once authentication succeeds
-   * (ticket 10). `createHandler`/`createSimpleHandler` read it and bind it as the
+   * supplied value failed validation. Always set once authentication succeeds.
+   * `createHandler`/`createSimpleHandler` read it and bind it as the
    * ambient identifier for every invocation on this socket.
    */
   correlationId?: string;
@@ -71,13 +65,13 @@ export interface AuthSocketData {
   /**
    * Number of `gift:send` events accepted on this socket. Emitted with the
    * disconnect log so a "ping timeout" can be tied to a gift combo directly
-   * (gift-burst-ping-timeout, 2026-08-22) — MSAB logs no per-gift line, so
+   * — MSAB logs no per-gift line, so
    * this counter is the only correlation signal.
    */
   giftSendCount?: number;
 
   /**
-   * gift-authority-tick-fanout 01: trailing 60 s bucketed count of gifts sent
+   * trailing 60 s bucketed count of gifts sent
    * by (accepted `gift:send`) or delivered to (any `gift:*` outgoing event
    * except `gift:error`) this socket. Read at disconnect as `giftsLast60s` —
    * a rate rather than the cumulative `giftSendCount` above, so a "ping
@@ -87,7 +81,7 @@ export interface AuthSocketData {
   giftActivityWindow?: RollingWindow;
 
   /**
-   * gift-authority-tick-fanout 01: trailing 10 s bucketed count of every
+   * trailing 10 s bucketed count of every
    * server→this-socket outgoing event (room broadcasts included). Read at
    * disconnect as `inboundMsgsPerSec` (count / 10, 2dp) — the fan-out load
    * this socket was under just before it dropped.
@@ -95,7 +89,7 @@ export interface AuthSocketData {
   inboundActivityWindow?: RollingWindow;
 
   /**
-   * room-role-badge: this socket's rank in ONE room (seat/participant badge).
+   * this socket's rank in ONE room (seat/participant badge).
    * Room-scoped on purpose — kept off `user` (the JWT contract, merged across
    * every socket by profile sync) and tagged with its room so a socket that
    * moves rooms never carries a stale rank. Read only via `roomRoleFor`.

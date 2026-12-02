@@ -1,14 +1,10 @@
-/**
- * Centralized configuration with runtime validation
- * All environment variables validated at startup via Zod
- */
 import { z } from "zod";
 import "dotenv/config";
 import { cpus } from "os";
 import { getInstanceId } from "@src/infrastructure/instance-identity.js";
 
 /**
- * 02-derive-worker-count-and-assert-vcpu-floor: media workers must leave one
+ * media workers must leave one
  * vCPU free for the Node.js event loop that schedules them, and the fleet's
  * documented floor is 2 workers minimum (below that, a single worker death
  * leaves zero capacity). `vCPU − 1 >= 2` ⇒ **3 vCPU is the minimum instance
@@ -53,7 +49,7 @@ const booleanEnvSchemaDefaultTrue = z
   .transform((v) => v !== "false" && v !== "0");
 
 /**
- * gift-authority-tick-fanout 03: per-flag Zod shapes, defined standalone so
+ * per-flag Zod shapes, defined standalone so
  * `src/domains/gift/flags.ts` can reuse the EXACT same validation for a
  * Redis-hash field value that `configSchema` uses for the env var — a value
  * that fails env parsing must also fail Redis-hash parsing, and vice versa.
@@ -66,13 +62,12 @@ export const giftFlagShapes = {
   GIFT_ROOM_TICK_MS: z.coerce.number().int().min(0),
   GIFT_PENDING_TTL_MS: z.coerce.number().int().min(1_000),
   GIFT_CATALOG_TTL_MS: z.coerce.number().int().min(1_000),
-  // ticket 05: sender-partitioned flush workers. 1 = today's single flush.
+  // sender-partitioned flush workers. 1 = today's single flush.
   // Capped so boot reclaim can enumerate every partition's in-flight list.
   GIFT_FLUSH_PARTITIONS: z.coerce.number().int().min(1).max(16),
 } as const;
 
 const configSchema = z.object({
-  // Server
   NODE_ENV: z
     .enum(["development", "production", "test"])
     .default("development"),
@@ -85,7 +80,6 @@ const configSchema = z.object({
   SSL_KEY_PATH: z.string().optional(),
   SSL_CERT_PATH: z.string().optional(),
 
-  // Redis
   REDIS_HOST: z.string().default("127.0.0.1"),
   REDIS_PORT: z.coerce.number().default(6379),
   REDIS_USERNAME: z.string().optional(),
@@ -97,7 +91,7 @@ const configSchema = z.object({
   // it. Unset (AWS ElastiCache path): Node's default trust store is used, unchanged.
   REDIS_TLS_CA_PATH: z.string().optional(),
 
-  // Cache-store split (aws-platform-build/21). REDIS_* above is the DURABLE
+  // Cache-store split. REDIS_* above is the DURABLE
   // store (money queue, room/seat/block state, revocation, dedup/ordering).
   // These target the evict-freely CACHE store (rate limits, presence, socket
   // mappings, socket.io pub/sub). Unset REDIS_CACHE_HOST ⇒ the cache client IS
@@ -125,7 +119,7 @@ const configSchema = z.object({
   // poller — a revocation only needs to outlive the longest-lived still-valid token.
   JWT_MAX_AGE_SECONDS: z.coerce.number().default(86_400),
 
-  // platform-security 06: explicit, configurable fail-policy for the two
+  // explicit, configurable fail-policy for the two
   // Redis-backed authorization gates that have ALWAYS hardcoded fail-OPEN in
   // production (jwtValidator's revocation check, and the room-block mirror's
   // GATE read) — accepting a possibly-revoked token / a possibly-blocked
@@ -143,28 +137,25 @@ const configSchema = z.object({
   JWT_REVOCATION_FAIL_OPEN: booleanEnvSchemaDefaultTrue,
   ROOM_BLOCK_FAIL_OPEN: booleanEnvSchemaDefaultTrue,
 
-  // Laravel Integration
   LARAVEL_API_URL: z.string().url(),
   LARAVEL_INTERNAL_KEY: z.string().min(32), // For server-to-server auth
   // Rotation overlap only — see JWT_SECRET_PREVIOUS above. Comma-separated.
   LARAVEL_INTERNAL_KEY_PREVIOUS: z.string().default(""),
-  LARAVEL_API_TIMEOUT_MS: z.coerce.number().default(30_000), // 30 seconds
+  LARAVEL_API_TIMEOUT_MS: z.coerce.number().default(30_000),
 
-  // MediaSoup
   MEDIASOUP_LISTEN_IP: z.string().default("0.0.0.0"),
   MEDIASOUP_ANNOUNCED_IP: z.string().optional(), // Public IP for production
   MEDIASOUP_RTC_MIN_PORT: z.coerce.number().default(10000),
   MEDIASOUP_RTC_MAX_PORT: z.coerce.number().default(59999),
 
-  // Limits
-  // room-seat-caps/01: single source of truth for the maximum seats a room can
+  // single source of truth for the maximum seats a room can
   // grow to. Laravel validates seat-count changes against this same ceiling;
   // MSAB trusts backend-validated values within it (Lua seat-index bounds key
   // off RoomState.seatCount, kept in sync via syncRoomSettings in event-router).
   MAX_SEAT_COUNT: z.coerce.number().int().positive().default(30),
   MAX_ROOMS_PER_WORKER: z.coerce.number().default(100),
   MAX_LISTENERS_PER_DISTRIBUTION_ROUTER: z.coerce.number().default(700),
-  // realtime-12: presentation-only cap on how many Speakers are surfaced as
+  // presentation-only cap on how many Speakers are surfaced as
   // "talking" in the `speaker:active` event (top-N by recency). Despite the old
   // name (MAX_ACTIVE_SPEAKERS_FORWARDED), it does NOT cap or gate audio — every
   // Speaker's audio is always forwarded to every Listener. Purely a UI highlight
@@ -178,25 +169,25 @@ const configSchema = z.object({
   // Extra blocked words merged with the built-in list, comma-separated,
   // read once at module load by src/domains/chat/profanity.ts.
   CHAT_BLOCKED_WORDS: z.string().default(""),
-  // Seat Reactions: ~1 per 1.5s per sender (ADR 0015 / seat-reactions slice 01)
+  // Seat Reactions: ~1 per 1.5s per sender (ADR 0015)
   RATE_LIMIT_SEAT_REACTIONS_PER_WINDOW: z.coerce.number().default(1),
   RATE_LIMIT_SEAT_REACTIONS_WINDOW_SECONDS: z.coerce.number().default(1.5),
-  // Lucky Number mini-game (lucky-number/01). Ships INERT: the flag defaults
+  // Lucky Number mini-game. Ships INERT: the flag defaults
   // off, so the start handler refuses until an operator flips it per env.
   LUCKY_NUMBER_ENABLED: booleanEnvSchema,
   LUCKY_NUMBER_ROUND_MS: z.coerce.number().int().positive().default(10_000),
   LUCKY_NUMBER_COOLDOWN_MS: z.coerce.number().int().nonnegative().default(15_000),
   LUCKY_NUMBER_MIN_SEATS: z.coerce.number().int().positive().default(2),
-  // Room Video (room-video-player/02). Ships INERT: absent ⇒ false ⇒ every
+  // Room Video. Ships INERT: absent ⇒ false ⇒ every
   // videoPlayer:* handler refuses and the join ack never reads Redis for it.
   VIDEO_PLAYER_ENABLED: booleanEnvSchema,
-  // lucky-number/02: picks ~1 per 300 ms per (sender, room); FE coalesces taps.
+  // picks ~1 per 300 ms per (sender, room); FE coalesces taps.
   RATE_LIMIT_LUCKY_NUMBER_PICKS_PER_WINDOW: z.coerce.number().default(1),
   RATE_LIMIT_LUCKY_NUMBER_PICKS_WINDOW_SECONDS: z.coerce.number().default(0.3),
-  // DM Typing indicator: ~1 per 2s per (sender, thread) — dm-realtime-platform/04
+  // DM Typing indicator: ~1 per 2s per (sender, thread)
   RATE_LIMIT_TYPING_PER_WINDOW: z.coerce.number().default(1),
   RATE_LIMIT_TYPING_WINDOW_SECONDS: z.coerce.number().default(2),
-  // F-44: deliberate fail-policy for the rate limiter on a Redis error.
+  // deliberate fail-policy for the rate limiter on a Redis error.
   // Default false = fail-closed (preserves prior production behavior: deny on
   // Redis blip). Set true to fail-open (allow), matching jwtValidator's
   // fail-open revocation lookup — a conscious trade-off, not a silent change.
@@ -229,8 +220,8 @@ const configSchema = z.object({
   // client's pong before killing the socket. Socket.IO's default is 20 s. Prod
   // CloudWatch (7 days to 2026-08-22) showed 2,275 "ping timeout" disconnects —
   // 18% of all drops — clustered on low-end phones whose main thread is jammed
-  // rendering a rapid gift combo (~2.7 s spike per gift, android-client-
-  // performance 06b). A jammed WebView cannot answer the heartbeat, the server
+  // rendering a rapid gift combo (~2.7 s spike per gift).
+  // A jammed WebView cannot answer the heartbeat, the server
   // closes the socket, and the user loses the seat mid-combo. 60 s lets a
   // render stall clear. Kept at or below SEAT_RETENTION_GRACE_MS's order so a
   // genuinely-gone client still tears down in ~85 s worst case
@@ -240,7 +231,7 @@ const configSchema = z.object({
     z.coerce.number().int().min(20_000).max(120_000).default(60_000),
   ),
 
-  // ticket 02 (seat-retention-outlives-heartbeat): how often Socket.IO pings a
+  // how often Socket.IO pings a
   // client to detect a dead connection. Paired with SOCKET_PING_TIMEOUT_MS —
   // a genuinely-gone client is only noticed after pingInterval + pingTimeout.
   // SEAT_RETENTION_GRACE_MS below must outlive that full window plus a
@@ -256,8 +247,7 @@ const configSchema = z.object({
     .min(16_384)
     .default(16_384),
 
-  // Mediasoup Workers
-  // 02-derive-worker-count-and-assert-vcpu-floor: an explicit env value always
+  // an explicit env value always
   // wins; unset, this derives to vCPU − 1 (one core reserved for the Node.js
   // event loop) via `deriveDefaultWorkerCount()` above. See MEDIASOUP_MIN_VCPU
   // for the instance-size floor this implies, asserted in production below.
@@ -267,15 +257,14 @@ const configSchema = z.object({
     .positive()
     .default(deriveDefaultWorkerCount),
 
-  // Room Auto-Close (inactivity timer)
-  // AUDIT-021 FIX: increased from 30s to 120s — 30s was too aggressive during network blips
-  ROOM_INACTIVITY_TIMEOUT_MS: z.coerce.number().default(120_000), // 2 minutes
-  ROOM_AUTO_CLOSE_POLL_INTERVAL_MS: z.coerce.number().default(30_000), // 30 seconds
-  // realtime-01: a confirmed-empty room (real socket presence == 0) must stay
+  // increased from 30s to 120s — 30s was too aggressive during network blips
+  ROOM_INACTIVITY_TIMEOUT_MS: z.coerce.number().default(120_000),
+  ROOM_AUTO_CLOSE_POLL_INTERVAL_MS: z.coerce.number().default(30_000),
+  // a confirmed-empty room (real socket presence == 0) must stay
   // empty for at least this long before auto-close fires, so a transient zero
   // between poll ticks (reconnect-in-progress) never ejects a returning user.
-  ROOM_PRESENCE_GRACE_MS: z.coerce.number().default(15_000), // 15 seconds
-  // realtime-22: hold a disconnected SPEAKER's seat this long before releasing
+  ROOM_PRESENCE_GRACE_MS: z.coerce.number().default(15_000),
+  // hold a disconnected SPEAKER's seat this long before releasing
   // it, so a genuine socket death (PWA background-kill, reconnect-failed rebuild,
   // network drop past pingTimeout) that recovers within the window keeps the same
   // slot instead of silently demoting the user to the audience. Deliberately
@@ -285,25 +274,25 @@ const configSchema = z.object({
   // fires only AFTER pingTimeout), and must span a client's reconnect/rebuild. It
   // is Redis-backed (a disconnectedAt marker on the seat), not an in-memory timer,
   // so the hold survives the reconnect landing on a different same-region instance.
-  // ticket 02 (seat-retention-outlives-heartbeat): grace ≥ pingInterval +
+  // grace ≥ pingInterval +
   // pingTimeout + 10 s reconnect budget — enforced by the .refine below —
   // so a heartbeat-killed seat outlives the kill window it depends on.
   SEAT_RETENTION_GRACE_MS: z.preprocess(
     (v) => (v === "" || v === undefined ? undefined : v),
-    z.coerce.number().default(120_000), // 120 seconds
+    z.coerce.number().default(120_000),
   ),
-  // realtime-02: collapse MSAB→Laravel Room status churn to ≤1 update per Room
+  // collapse MSAB→Laravel Room status churn to ≤1 update per Room
   // per this window (trailing-edge). Bounds the internal status POST rate so a
   // join/leave storm can no longer flood (and 429-drop against) the backend.
-  ROOM_STATUS_COALESCE_WINDOW_MS: z.coerce.number().default(3_000), // 3 seconds
+  ROOM_STATUS_COALESCE_WINDOW_MS: z.coerce.number().default(3_000),
 
-  // realtime-08: interactive↔broadcast flip thresholds (Listener count) with
+  // interactive↔broadcast flip thresholds (Listener count) with
   // hysteresis. A Room promotes to broadcast at/above UP and demotes back to
   // interactive at/below DOWN; the band between (DOWN < n < UP) holds the
   // current mode so a Room on the boundary can't flap. Validated UP > DOWN.
   ROOM_BROADCAST_THRESHOLD_UP: z.coerce.number().int().positive().default(1500),
   ROOM_BROADCAST_THRESHOLD_DOWN: z.coerce.number().int().positive().default(1000),
-  // realtime-19: temporal demote damping. A demote is eligible when listeners fall
+  // temporal demote damping. A demote is eligible when listeners fall
   // to/below DOWN, but tearing the broadcast session down (stop → removeRoom wipes
   // R2 → listeners rebuffer) on a single noisy heartbeat is too destructive. Require
   // the demote condition to HOLD continuously for at least this long before acting;
@@ -311,10 +300,9 @@ const configSchema = z.object({
   // this time damping together resist flap. Default 30s; lower in tests.
   ROOM_BROADCAST_DEMOTE_GRACE_MS: z.coerce.number().int().nonnegative().default(30_000),
 
-  // Gift Buffer
   GIFT_BUFFER_FLUSH_INTERVAL_MS: z.coerce.number().default(500),
   GIFT_MAX_RETRIES: z.coerce.number().default(5),
-  // gift-batch-503 04: wall-clock budget for the per-item fallback after a
+  // wall-clock budget for the per-item fallback after a
   // failed batch POST. Each item awaits Laravel in series (30 s timeout each);
   // unbounded, one bad batch held its partition for 50 × 30 s. Items not
   // reached inside the budget go back to pending untouched.
@@ -322,7 +310,7 @@ const configSchema = z.object({
   GIFT_RATE_LIMIT: z.coerce.number().default(600),
   GIFT_RATE_WINDOW: z.coerce.number().default(60),
 
-  // self-gifting 01: allow a sender to appear in their own recipient list
+  // allow a sender to appear in their own recipient list
   // (seat check still applies). Default false — no behaviour change until
   // this is explicitly flipped.
   GIFT_ALLOW_SELF_SEND: booleanEnvSchema,
@@ -344,10 +332,9 @@ const configSchema = z.object({
   GIFT_FLAGS_REFRESH_MS: z.coerce.number().int().min(1_000).default(5_000),
   GIFT_FLAGS_REDIS_HASH: z.string().default("gift:flags"),
 
-  // Seats
   DEFAULT_SEAT_COUNT: z.coerce.number().default(15),
 
-  // DM Presence (dm-realtime-platform/07): connection-count presence keyed
+  // DM Presence: connection-count presence keyed
   // per-user in shared Redis, no client heartbeat. TTL must comfortably
   // exceed the sweep interval so a single missed sweep tick can't lapse a
   // live connection's key; default 75s TTL / 30s sweep gives 2 full retries
@@ -377,7 +364,7 @@ const configSchema = z.object({
   // deadline; SIGTERM closes after a 120s drain (see src/index.ts).
   SENTRY_FLUSH_MS: z.coerce.number().default(2_000),
   SENTRY_CLOSE_MS: z.coerce.number().default(2_000),
-  // Crash-shutdown module (msab-load-stability 07). Buffer flushes on the
+  // Crash-shutdown module. Buffer flushes on the
   // crash path get this cap instead of the 30s Laravel HTTP timeout; the
   // whole crash sequence is force-exited at the hard deadline.
   CRASH_FLUSH_CAP_MS: z.coerce.number().default(2_500),
@@ -390,13 +377,11 @@ const configSchema = z.object({
   SENTRY_BUCKET_CAPACITY: z.coerce.number().default(20),
   SENTRY_BUCKET_REFILL_HOUR: z.coerce.number().default(30),
 
-  // Security
   CORS_ORIGINS: z
     .string()
     .default("https://flyliveapp.com,https://www.flyliveapp.com")
     .transform((s) => new Set(s.split(",").map((o) => o.trim()))),
 
-  // ICE Servers (STUN/TURN for WebRTC NAT traversal)
   ICE_STUN_URLS: z
     .string()
     .default("stun:stun.cloudflare.com:3478,stun:stun.cloudflare.com:53")
@@ -416,16 +401,16 @@ const configSchema = z.object({
   // msab-events.fifo queue URL at cutover. Auth is the instance IAM role.
   EVENT_QUEUE_URL: z.string().default(""),
 
-  // Ticket 28: kill switch for the HTTP event-ingest fallback. Stays `true`
+  // kill switch for the HTTP event-ingest fallback. Stays `true`
   // until the SQS transport (EVENT_QUEUE_URL above + MSAB_TRANSPORT=sqs on
   // the Laravel side) is observed carrying real production traffic — then the
   // operator flips this to `false` and POST /api/events returns 410. Flipping
   // back re-enables it: retirement is reversible by configuration until the
-  // observation window closes (AC-5). Default-true schema so an unset or
+  // observation window closes. Default-true schema so an unset or
   // templated-empty value keeps the live transport on (fail-open).
   EVENT_HTTP_INGEST_ENABLED: booleanEnvSchemaDefaultTrue,
 
-  // observability-audio-quality 01: how often the audio-quality sampler
+  // how often the audio-quality sampler
   // snapshots live client legs and republishes the percentile gauges.
   // Scores themselves are pushed by the SFU as they change, so this only
   // controls scrape freshness, not measurement cost. 15s sits comfortably
@@ -436,7 +421,7 @@ const configSchema = z.object({
     .positive()
     .default(15_000),
 
-  // observability-audio-quality 02: how often the deep RTP statistics sweep
+  // how often the deep RTP statistics sweep
   // polls every live client leg for packet loss, jitter and round-trip time.
   //
   // 🔴 DELIBERATELY SEPARATE FROM, AND SLOWER THAN, THE SAMPLER ABOVE. That
@@ -456,7 +441,7 @@ const configSchema = z.object({
   // the audio it is measuring; this is the ceiling that prevents it.
   AUDIO_RTP_SWEEP_CONCURRENCY: z.coerce.number().int().positive().default(16),
 
-  // observability-audio-quality 03: the score at or below which a client leg
+  // the score at or below which a client leg
   // counts as degraded and earns a log event on the complaint path.
   // mediasoup scores 0-10 with 10 best; sustained values at or below 5 are the
   // range where a listener actually notices. Mirrors DEFAULT_DEGRADED_SCORE in
@@ -493,7 +478,7 @@ const configSchema = z.object({
 
   // SFU Cascade (Phase 5)
   CASCADE_ENABLED: booleanEnvSchema,                      // Feature flag, default false
-  // CASCADE_THRESHOLD removed (aws-production 24): defined and shipped to every
+  // CASCADE_THRESHOLD removed: defined and shipped to every
   // instance env since Phase 5, but never read by any code in MSAB or Laravel —
   // the edge-spawn decision it named was never built. Dead config, not a knob.
   INTERNAL_API_KEY: z.string().default(""),                // Shared secret for instance-to-instance auth
@@ -514,7 +499,7 @@ const configSchema = z.object({
   // there is nothing to attest to.
   AFFINITY_ENABLED: booleanEnvSchema,
 
-  // realtime-09: LL-HLS broadcast publish tier. When a Room flips to broadcast
+  // LL-HLS broadcast publish tier. When a Room flips to broadcast
   // mode (realtime-08 threshold), the server mixes every seated speaker into one
   // HLS stream (FFmpeg) and publishes it to R2 → Cloudflare CDN; passive
   // Listeners play it instead of N WebRTC consumers. All gated behind
@@ -619,7 +604,7 @@ export async function initializeConfig(): Promise<void> {
         "[config] INSTANCE_ID could not be resolved — IMDSv2 unreachable AND os.hostname() returned empty/unknown. This indicates a real outage, not a config issue.",
       );
     }
-    // F-16: TURN must be configured in production. STUN-only silently fails
+    // TURN must be configured in production. STUN-only silently fails
     // for users behind symmetric NAT (common on India/EU mobile carriers) —
     // the prime suspect for "audio won't connect". Fail fast at boot instead
     // of degrading invisibly. Dev/test still boot STUN-only (iceServers.ts).
@@ -652,7 +637,7 @@ export async function initializeConfig(): Promise<void> {
         "[config] CASCADE_ENABLED=false requires AFFINITY_ENABLED=true. Without cascade AND without an affinity attestation, a socket landing on a non-owning instance in the same region gets a hard join failure (listeners included). Set AFFINITY_ENABLED=true only once room-affinity guarantees (07/09/11) are actually live for this deployment.",
       );
     }
-    // 02-derive-worker-count-and-assert-vcpu-floor: below MEDIASOUP_MIN_VCPU,
+    // below MEDIASOUP_MIN_VCPU,
     // vCPU − 1 drops under the documented 2-worker floor — do NOT clamp this
     // up, a clamp silently reproduces today's zero-reserve contention on an
     // undersized box. Fail to boot instead, naming the required size.

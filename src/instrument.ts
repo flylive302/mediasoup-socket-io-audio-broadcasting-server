@@ -1,6 +1,4 @@
 /**
- * Sentry initialisation.
- *
  * This module MUST be loaded through Node's `--import` flag, never imported
  * from `index.ts`:
  *
@@ -27,7 +25,7 @@ import { tokenBucket } from "./infrastructure/sentry/token-bucket.js";
 import { scrubSecrets } from "./infrastructure/sentry/scrub.js";
 
 /**
- * Client-side quota control (§9). Dropping happens here rather than at
+ * Client-side quota control. Dropping happens here rather than at
  * Sentry's edge so it survives the fleet-wide bad-deploy case, where a
  * server-side limit would already have counted the events.
  */
@@ -50,7 +48,7 @@ if (!dsn) {
     ...(config.SENTRY_RELEASE ? { release: config.SENTRY_RELEASE } : {}),
     environment: config.SENTRY_ENVIRONMENT,
 
-    // §8 — identify the user, never describe them. No PII, and no local
+    // identify the user, never describe them. No PII, and no local
     // variables: frames in authMiddleware/jwtValidator hold the raw JWT and
     // bootstrap frames hold JWT_SECRET / LARAVEL_INTERNAL_KEY /
     // REDIS_PASSWORD. One missed regex would cost a fleet-wide rotation.

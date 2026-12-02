@@ -5,10 +5,6 @@
  * edge ↔ origin pipe negotiation and cascade health checks.
  *
  * All endpoints require X-Internal-Key header matching config.INTERNAL_API_KEY.
- *
- * Phase 5A: /internal/health — fully functional.
- * Phase 5B: /internal/pipe/offer, /internal/pipe/close — wired to PipeManager.
- *           /internal/cascade/relay — signaling relay for cross-region events.
  */
 import type { FastifyPluginAsync } from "fastify";
 import type { Server } from "socket.io";
@@ -29,8 +25,6 @@ import { logger } from "@src/infrastructure/logger.js";
 import { reactError } from "@src/shared/react-error.js";
 import { roomRoleFor, type RoomRole } from "@src/domains/room/room-role.js";
 import { matchesRotatableKey, parsePreviousKeys } from "@src/shared/keyRotation.js";
-
-// ─── Request Body Types ──────────────────────────────────────────
 
 interface PipeOfferBody {
   roomId: string;
@@ -63,7 +57,7 @@ interface ReverseFinalizeBody {
   /** Originating edge's INSTANCE_ID — origin includes it in the audio:newProducer
    *  broadcast so the originating edge can filter the bounce-back relay event. */
   edgeInstanceId: string;
-  /** dj-talk-over/07: mic/music purpose tag of the edge-local producer.
+  /** mic/music purpose tag of the edge-local producer.
    *  Optional for rolling-deploy compat — an older edge omits it → "mic". */
   mediaSource?: "mic" | "music";
 }
@@ -86,8 +80,6 @@ interface CascadeRelayBody {
   sourceInstanceId: string;
 }
 
-// ─── Factory ─────────────────────────────────────────────────────
-
 export interface InternalRouteDeps {
   roomManager: RoomManager;
   roomRegistry: RoomRegistry;
@@ -105,7 +97,6 @@ export const createInternalRoutes = (
   return async (fastify) => {
     const { roomManager, roomRegistry, pipeManager, cascadeRelay, cascadeCoordinator, io, seatRepository, redis } = deps;
 
-    // ─── Auth Hook ──────────────────────────────────────────────
     fastify.addHook("onRequest", async (request, reply) => {
       // Skip auth if cascade is not configured
       if (!config.INTERNAL_API_KEY) {
@@ -130,8 +121,6 @@ export const createInternalRoutes = (
       }
     });
 
-    // ─── Health ─────────────────────────────────────────────────
-
     /**
      * GET /internal/health
      * Returns instance role, room count, listener count.
@@ -148,10 +137,7 @@ export const createInternalRoutes = (
       };
     });
 
-    // ─── Producer Discovery (B-1 Stage 2c) ─────────────────────
-
     /**
-     * GET /internal/room/:id/producers
      * Edge → Origin: list all live source producers in a room so a newly
      * attaching edge can pipe each speaker that joined before the edge.
      *
@@ -177,7 +163,6 @@ export const createInternalRoutes = (
     });
 
     /**
-     * GET /internal/room/:id/participants
      * Edge → Origin: snapshot of users currently connected to origin's region
      * so an edge-region listener sees the full room on join.
      *
@@ -205,7 +190,7 @@ export const createInternalRoutes = (
       // speaker iff they have a producer on the source router).
       const speakerUserIds = new Set(cluster.getSourceProducers().map((p) => p.userId));
 
-      // realtime-20: degrade to local sockets instead of throwing a 500 if a
+      // degrade to local sockets instead of throwing a 500 if a
       // ghost adapter subscriber stalls the cross-node fetch — the edge caller
       // would otherwise see a delayed 5xx and surface a broken join.
       const sockets = await fetchSocketsSafe(io, roomId, logger);
@@ -261,7 +246,6 @@ export const createInternalRoutes = (
     });
 
     /**
-     * GET /internal/room/:id/snapshot
      * Edge → Origin: room state held in origin's Redis (seats, locked seats,
      * seat count, music player). Edge regions have their own Redis so this
      * data is invisible to them locally — without this endpoint, edge users
@@ -291,7 +275,7 @@ export const createInternalRoutes = (
         const [seatsRaw, musicPlayer, videoPlayer] = await Promise.all([
           seatRepository.getSeats(roomId, seatCount),
           getMusicPlayerState(redis, roomId),
-          // room-video-player/02: no Redis read while the flag is off.
+          // no Redis read while the flag is off.
           config.VIDEO_PLAYER_ENABLED ? getVideoPlayerState(redis, roomId) : Promise.resolve(null),
         ]);
 
@@ -318,10 +302,7 @@ export const createInternalRoutes = (
       },
     );
 
-    // ─── Pipe Offer (Phase 5B) ─────────────────────────────────
-
     /**
-     * POST /internal/pipe/offer
      * Edge → Origin: request a plainTransport pipe for a producer.
      *
      * Body: { roomId: string, producerId: string }
@@ -403,13 +384,8 @@ export const createInternalRoutes = (
       }
     });
 
-    // ─── Pipe Close (Phase 5B) ──────────────────────────────────
-
     /**
-     * POST /internal/pipe/close
      * Edge → Origin: close all pipes for a room from a specific edge.
-     *
-     * Body: { roomId: string, edgeInstanceId: string }
      */
     fastify.post("/internal/pipe/close", async (request, reply) => {
       const { roomId, edgeInstanceId } = request.body as PipeCloseBody;
@@ -424,7 +400,6 @@ export const createInternalRoutes = (
       try {
         await pipeManager.closePipes(roomId);
 
-        // Remove edge from registry if provided
         if (edgeInstanceId) {
           await roomRegistry.removeEdge(roomId, edgeInstanceId);
         }
@@ -444,18 +419,12 @@ export const createInternalRoutes = (
       }
     });
 
-    // ─── Reverse Pipe (edge speaker → origin) ──────────────────
-
     /**
-     * POST /internal/pipe/reverse-offer
      * Edge → Origin: edge has produced a local speaker producer and needs
      * origin to receive that audio so origin and other edges can hear it.
      *
      * Origin creates an inbound plainTransport, connects it to the edge's
      * listen address, and returns its own listen address + router caps.
-     *
-     * Body: ReverseOfferBody
-     * Response: { transportId, ip, port, rtpCapabilities }
      */
     fastify.post("/internal/pipe/reverse-offer", async (request, reply) => {
       const body = request.body as ReverseOfferBody;
@@ -524,7 +493,6 @@ export const createInternalRoutes = (
     });
 
     /**
-     * POST /internal/pipe/reverse-finalize
      * Edge → Origin: edge has completed its consume() and provides the
      * consumer's rtpParameters. Origin produces on the inbound transport,
      * registers with its cluster (auto-pipes to dist routers), and broadcasts
@@ -532,9 +500,6 @@ export const createInternalRoutes = (
      *
      * The originating edge filters the cascade-relay bounce-back via
      * originatingEdgeId so it doesn't try to forward-pipe its own audio.
-     *
-     * Body: ReverseFinalizeBody
-     * Response: { originProducerId }
      */
     fastify.post("/internal/pipe/reverse-finalize", async (request, reply) => {
       const body = request.body as ReverseFinalizeBody;
@@ -571,7 +536,7 @@ export const createInternalRoutes = (
         });
       }
 
-      // dj-talk-over/07: appData.source now carries the real mic/music tag
+      // appData.source now carries the real mic/music tag
       // (so an edge-hosted DJ's mic + music stay distinct on origin); the old
       // "reverse-pipe" marker moved to its own viaReversePipe flag. Coerce so
       // an older edge that omits mediaSource still reads as "mic".
@@ -657,12 +622,9 @@ export const createInternalRoutes = (
     });
 
     /**
-     * POST /internal/pipe/reverse-close
      * Edge → Origin: edge speaker disconnected; close the origin-side
      * inbound transport so the producer is torn down and audio:producerClosed
      * cascades back to all listeners.
-     *
-     * Body: ReverseCloseBody
      */
     fastify.post("/internal/pipe/reverse-close", async (request, reply) => {
       const body = request.body as ReverseCloseBody;
@@ -685,15 +647,6 @@ export const createInternalRoutes = (
       return { status: "ok", closed };
     });
 
-    // ─── Cascade Relay (Phase 5B) ───────────────────────────────
-
-    /**
-     * POST /internal/cascade/relay
-     * Receives a relayed socket event from a remote instance.
-     * Broadcasts it to local users in the room.
-     *
-     * Body: { roomId, event, data, sourceInstanceId }
-     */
     fastify.post("/internal/cascade/relay", async (request, reply) => {
       const body = request.body as CascadeRelayBody;
       const { roomId, event, data, sourceInstanceId } = body;
@@ -715,7 +668,7 @@ export const createInternalRoutes = (
       // below for events that carry instance-local IDs (e.g. producerId).
       let broadcastData = data;
 
-      // F-42: when THIS edge fails to set up its pipe for a relayed
+      // when THIS edge fails to set up its pipe for a relayed
       // audio:newProducer, forwarding the original origin-keyed payload to
       // other remotes propagates a producer this edge can't serve. Suppress
       // the onward relay for that case (teardown events still always relay).
@@ -754,7 +707,7 @@ export const createInternalRoutes = (
           try {
             // Retry with backoff: a one-shot failure here used to suppress
             // the announcement permanently — this edge's listeners never
-            // learned the new speaker existed (2026-07-10 audio review).
+            // learned the new speaker existed.
             const edgeProducerId = await retryAsync(
               () =>
                 cascadeCoordinator.handleRemoteNewProducer(
@@ -769,7 +722,7 @@ export const createInternalRoutes = (
                 "Cascade relay: edge pipe setup failed after retries; suppressing audio:newProducer broadcast",
               );
               // Skip the local broadcast — listeners would just fail to
-              // consume — and skip the onward relay (F-42): we cannot vouch
+              // consume — and skip the onward relay: we cannot vouch
               // for a producer we failed to pipe.
               metrics.edgePipeSetup.inc({ result: "failure" });
               broadcastData = null;

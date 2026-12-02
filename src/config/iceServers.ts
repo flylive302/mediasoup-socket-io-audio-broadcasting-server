@@ -1,6 +1,4 @@
 /**
- * ICE Server Configuration — Dynamic Cloudflare TURN Credentials
- *
  * When CLOUDFLARE_TURN_API_KEY + CLOUDFLARE_TURN_KEY_ID are set, this module
  * fetches short-lived TURN credentials from Cloudflare's API and caches them
  * for 23 hours (1h before Cloudflare's 24h TTL expires), refreshing automatically.
@@ -30,7 +28,6 @@ interface TurnCredentialCache {
 let _cache: TurnCredentialCache | null = null;
 
 /**
- * Fetches fresh TURN credentials from Cloudflare Realtime API.
  * Cloudflare caps TTL at 86400 seconds — credentials are short-lived by design.
  */
 async function fetchCloudflareCredentials(): Promise<IceServer[]> {
@@ -68,8 +65,6 @@ async function fetchCloudflareCredentials(): Promise<IceServer[]> {
 }
 
 /**
- * Returns the ICE server list.
- *
  * - With Cloudflare API keys: fetches dynamic TURN credentials, cached for 23h,
  *   auto-refreshed on next call after expiry.
  * - Without API keys: returns STUN-only (from ICE_STUN_URLS config).
@@ -87,12 +82,10 @@ export async function getIceServers(): Promise<IceServer[]> {
     return [{ urls: config.ICE_STUN_URLS }];
   }
 
-  // Return cached credentials if still valid
   if (_cache && Date.now() < _cache.expiresAt) {
     return _cache.servers;
   }
 
-  // Fetch fresh credentials
   try {
     const servers = await fetchCloudflareCredentials();
     _cache = {
