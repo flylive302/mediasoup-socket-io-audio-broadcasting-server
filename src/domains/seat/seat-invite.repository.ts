@@ -1,17 +1,8 @@
-/**
- * Seat Invite Repository — Redis-backed invite management.
- *
- * Handles pending seat invites with TTL expiry and O(1) user→invite
- * reverse index lookups.
- *
- * Extracted from seat.repository.ts for maintainability (M-LP-1).
- */
 import type { Redis } from "ioredis";
 import type { PendingInvite } from "./seat.types.js";
 import { logger } from "@src/infrastructure/logger.js";
 import { recordRedisDegradation } from "@src/shared/redis-degradation.js";
 
-// Redis key patterns
 const INVITE_KEY = (roomId: string, seatIndex: number) =>
   `room:${roomId}:invite:${seatIndex}`;
 const INVITE_USER_KEY = (roomId: string, userId: string) =>
@@ -21,7 +12,6 @@ export class SeatInviteRepository {
   constructor(private readonly redis: Redis) {}
 
   /**
-   * Create a seat invite with TTL.
    * Writes both the invite data key and a reverse index for O(1) user lookup.
    */
   async createInvite(
@@ -63,9 +53,6 @@ export class SeatInviteRepository {
     }
   }
 
-  /**
-   * Get pending invite for a seat
-   */
   async getInvite(
     roomId: string,
     seatIndex: number,
@@ -80,10 +67,6 @@ export class SeatInviteRepository {
     }
   }
 
-  /**
-   * Delete a pending invite and its reverse index.
-   * Reads the invite first to resolve the targetUserId for reverse index cleanup.
-   */
   async deleteInvite(roomId: string, seatIndex: number): Promise<boolean> {
     try {
       // Read invite to get targetUserId for reverse index cleanup
@@ -105,10 +88,6 @@ export class SeatInviteRepository {
     }
   }
 
-  /**
-   * O(1) invite lookup by target user ID via reverse index.
-   * Returns the invite data and seat index, or null if no invite exists.
-   */
   async getInviteByUser(
     roomId: string,
     targetUserId: string,

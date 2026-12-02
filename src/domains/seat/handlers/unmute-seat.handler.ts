@@ -1,7 +1,3 @@
-/**
- * seat:unmute - Owner/Admin unmutes user
- * SEAT-010: Uses shared mute/unmute factory to eliminate code duplication
- */
 import { createMuteHandler } from "./mute-unmute.factory.js";
 import { Errors } from "@src/shared/errors.js";
 

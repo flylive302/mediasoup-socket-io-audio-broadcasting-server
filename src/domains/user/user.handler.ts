@@ -1,12 +1,3 @@
-/**
- * User Handler - User-related socket events
- *
- * Handles user:getRoom for tracking feature
- * Handles user:profileSync for immediate profile propagation to rooms
- *
- * Migrated to createHandler() for consistent validation, error handling,
- * correlation IDs, and metrics — matching all other domain handlers.
- */
 import type { Socket } from "socket.io";
 import type { AppContext } from "@src/context.js";
 import { logger } from "@src/infrastructure/logger.js";
@@ -55,7 +46,6 @@ const profileSyncHandler = createHandler(
 
     const { profile } = payload;
 
-    // A-2 FIX: Use shared profile sync utility (DRY with event-router)
     const affectedRooms = await syncUserProfileInMemory(
       io,
       clientManager,

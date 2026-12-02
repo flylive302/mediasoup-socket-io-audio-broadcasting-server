@@ -1,10 +1,4 @@
 /**
- * Seat Repository — Redis-backed seat management.
- *
- * Core seat operations (take, leave, assign, mute, lock/unlock, query).
- * Invite management is in seat-invite.repository.ts.
- * Lua scripts are in seat.lua-scripts.ts.
- *
  * All seat mutations are atomic Lua scripts via EVALSHA to prevent
  * TOCTOU race conditions.
  */
@@ -25,10 +19,9 @@ import { SeatInviteRepository } from "./seat-invite.repository.js";
 // Re-export for consumers that imported from here
 export { SeatInviteRepository } from "./seat-invite.repository.js";
 
-// Redis key patterns
 const SEATS_KEY = (roomId: string) => `room:${roomId}:seats`;
 const LOCKED_KEY = (roomId: string) => `room:${roomId}:locked_seats`;
-// SEAT-005: Reverse index for O(1) user→seat lookups
+// Reverse index for O(1) user→seat lookups
 const USER_SEAT_KEY = (roomId: string, userId: string) =>
   `room:${roomId}:seat:user:${userId}`;
 
@@ -61,7 +54,6 @@ export class SeatRepository {
 
       const parsed = JSON.parse(result) as SeatActionResult;
 
-      // Map internal error codes to user-facing messages
       if (!parsed.success) {
         parsed.error = this.mapError(parsed.error);
       }
@@ -74,9 +66,6 @@ export class SeatRepository {
     }
   }
 
-  /**
-   * Leave current seat
-   */
   async leaveSeat(roomId: string, userId: string): Promise<SeatActionResult> {
     try {
       const result = (await (this.redis as never as RedisWithSeatCommands).seatLeave(
@@ -201,9 +190,6 @@ export class SeatRepository {
     }
   }
 
-  /**
-   * Unlock a seat
-   */
   async unlockSeat(
     roomId: string,
     seatIndex: number,
@@ -227,10 +213,6 @@ export class SeatRepository {
       return { success: false, error: Errors.INTERNAL_ERROR };
     }
   }
-
-  // ─────────────────────────────────────────────────────────────────
-  // realtime-22: Seat retention across reconnect
-  // ─────────────────────────────────────────────────────────────────
 
   /**
    * Hold (rather than release) every seat the user occupies by stamping a
@@ -319,10 +301,6 @@ export class SeatRepository {
     }
   }
 
-  // ─────────────────────────────────────────────────────────────────
-  // room-seat-caps/02: Seat Eviction (shrink)
-  // ─────────────────────────────────────────────────────────────────
-
   /**
    * Atomically clear every occupied seat at index >= newSeatCount (SHRINK_EVICT_SCRIPT).
    * Returns the {seatIndex,userId} pairs so the caller can close each
@@ -351,9 +329,6 @@ export class SeatRepository {
     }
   }
 
-  /**
-   * Get all seats for a room
-   */
   async getSeats(roomId: string, seatCount: number): Promise<SeatData[]> {
     try {
       const [seatsData, lockedSeats] = await Promise.all([
@@ -394,10 +369,6 @@ export class SeatRepository {
     }
   }
 
-  /**
-   * Check if a specific seat is occupied. O(1) HGET lookup.
-   * Returns the userId string if occupied, null if empty.
-   */
   async getSeatOccupant(roomId: string, seatIndex: number): Promise<string | null> {
     try {
       const seatStr = await this.redis.hget(SEATS_KEY(roomId), seatIndex.toString());
@@ -441,10 +412,6 @@ export class SeatRepository {
     }
   }
 
-  // ─────────────────────────────────────────────────────────────────
-  // Invite Delegation (forwards to SeatInviteRepository)
-  // ─────────────────────────────────────────────────────────────────
-
   async createInvite(
     roomId: string,
     seatIndex: number,
@@ -470,12 +437,7 @@ export class SeatRepository {
     return this.invites.getInviteByUser(roomId, targetUserId);
   }
 
-  // ─────────────────────────────────────────────────────────────────
-  // Room Cleanup
-  // ─────────────────────────────────────────────────────────────────
-
   /**
-   * Clear all seat data for a room.
    * Uses SCAN instead of KEYS to avoid blocking Redis in production.
    * Cleans up: seats hash, locked set, invite keys, and user reverse index keys.
    */
@@ -517,10 +479,6 @@ export class SeatRepository {
       logger.error({ err, roomId }, "Failed to clear room seats");
     }
   }
-
-  // ─────────────────────────────────────────────────────────────────
-  // Private Helpers
-  // ─────────────────────────────────────────────────────────────────
 
   private mapError(code: string): string {
     switch (code) {

@@ -1,6 +1,3 @@
-/**
- * seat:assign - Owner assigns user to specific seat
- */
 import { seatAssignSchema } from "@src/socket/schemas.js";
 import { createHandler } from "@src/shared/handler.utils.js";
 import { broadcastToRoom } from "@src/shared/room-emit.js";
@@ -22,11 +19,9 @@ export const assignSeatHandler = createHandler(
 
     const targetUserIdStr = String(targetUserId);
 
-    // SEAT-009: Use actual per-room seatCount from state
     const roomState = await context.roomManager.state.get(roomId);
     const seatCount = roomState?.seatCount ?? config.DEFAULT_SEAT_COUNT;
 
-    // Use atomic Redis operation
     const result = await context.seatRepository.assignSeat(
       roomId,
       targetUserIdStr,
@@ -45,7 +40,7 @@ export const assignSeatHandler = createHandler(
 
     // When the assigned user is moved off other seats (a normal move, or
     // orphaned ghost slots from a reverse-index desync), broadcast the clear
-    // for each so every client (owner + everyone else) drops the source slots. (F-41)
+    // for each so every client (owner + everyone else) drops the source slots.
     for (const clearedIndex of result.clearedSeatIndices ?? []) {
       broadcastToRoom(socket.nsp, roomId, "seat:cleared", {
         seatIndex: clearedIndex,
@@ -53,7 +48,7 @@ export const assignSeatHandler = createHandler(
       }, context.cascadeRelay);
     }
 
-    // BL-007 FIX: userId-only — frontend looks up user from participants (cascade-aware).
+    // userId-only — frontend looks up user from participants (cascade-aware).
     // broadcastToRoom (includes sender): the assigning owner is in the room
     // and needs the same UI update everyone else gets.
     broadcastToRoom(socket.nsp, roomId, "seat:updated", {

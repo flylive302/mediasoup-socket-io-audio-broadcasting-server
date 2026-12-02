@@ -1,6 +1,3 @@
-/**
- * seat:unlock - Owner/Admin unlocks a seat
- */
 import { seatLockSchema } from "@src/socket/schemas.js";
 import { createHandler } from "@src/shared/handler.utils.js";
 import { verifyRoomManager } from "@src/domains/seat/seat.owner.js";

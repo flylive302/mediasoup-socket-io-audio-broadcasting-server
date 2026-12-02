@@ -1,19 +1,10 @@
 /**
- * Seat Lua Scripts — Registered via defineCommand for EVALSHA optimization.
- *
  * All seat mutations are atomic Lua scripts to prevent TOCTOU race conditions.
- * Script text is sent once; subsequent calls use the 40-byte SHA hash.
- *
- * Extracted from seat.repository.ts for maintainability (M-LP-1).
  */
 import type { Redis } from "ioredis";
 
-// M-3 FIX: TTL for seat Redis keys — safety net if clearRoom() is never called (e.g. server crash)
+// TTL for seat Redis keys — safety net if clearRoom() is never called (e.g. server crash)
 export const SEAT_KEY_TTL_SECONDS = 86400; // 24 hours, matches RoomStateRepository.TTL
-
-// ─────────────────────────────────────────────────────────────────
-// Scripts
-// ─────────────────────────────────────────────────────────────────
 
 export const TAKE_SEAT_SCRIPT = `
   local seatsKey = KEYS[1]
@@ -209,7 +200,7 @@ export const LOCK_SEAT_SCRIPT = `
   return cjson.encode({success = true, kicked = false})
 `;
 
-// SEAT-002 FIX: Atomic unlock — check + remove in single EVALSHA
+// Atomic unlock — check + remove in single EVALSHA
 export const UNLOCK_SEAT_SCRIPT = `
   local lockedKey = KEYS[1]
   local seatIndex = ARGV[1]
@@ -220,9 +211,7 @@ export const UNLOCK_SEAT_SCRIPT = `
   return cjson.encode({success = true})
 `;
 
-// ─────────────────────────────────────────────────────────────────
 // realtime-22: seat retention across reconnect
-// ─────────────────────────────────────────────────────────────────
 
 // Stamp a `disconnectedAt` marker on EVERY seat the user holds instead of
 // releasing it (the disconnect path's alternative to LEAVE_SEAT). The seat stays
@@ -316,10 +305,6 @@ export const SWEEP_EXPIRED_SEATS_SCRIPT = `
   return cjson.encode(cleared)
 `;
 
-// ─────────────────────────────────────────────────────────────────
-// room-seat-caps/02: Seat Eviction (shrink)
-// ─────────────────────────────────────────────────────────────────
-
 // Atomically clear every occupied seat whose index is >= the room's new
 // (lowered) seatCount. Mirrors SWEEP_EXPIRED_SEATS_SCRIPT's shape: a bounded
 // HGETALL scan, HDEL the seat, DEL the user's reverse index, and return
@@ -354,10 +339,6 @@ export const SHRINK_EVICT_SCRIPT = `
   return cjson.encode(evicted)
 `;
 
-// ─────────────────────────────────────────────────────────────────
-// Registration
-// ─────────────────────────────────────────────────────────────────
-
 /**
  * Register all Lua scripts as custom commands on the Redis instance.
  * This enables EVALSHA optimization — full script text is only sent once,
@@ -388,7 +369,6 @@ export function registerSeatCommands(redis: Redis): void {
     numberOfKeys: 1,
     lua: UNLOCK_SEAT_SCRIPT,
   });
-  // realtime-22: seat retention across reconnect
   redis.defineCommand("seatReserve", {
     numberOfKeys: 1,
     lua: RESERVE_SEAT_SCRIPT,
@@ -401,7 +381,6 @@ export function registerSeatCommands(redis: Redis): void {
     numberOfKeys: 1,
     lua: SWEEP_EXPIRED_SEATS_SCRIPT,
   });
-  // room-seat-caps/02: Seat Eviction (shrink)
   redis.defineCommand("seatEvictShrink", {
     numberOfKeys: 1,
     lua: SHRINK_EVICT_SCRIPT,
@@ -419,10 +398,8 @@ export interface RedisWithSeatCommands {
   seatSetMute(...args: string[]): Promise<number>;
   seatLock(...args: string[]): Promise<string>;
   seatUnlock(...args: string[]): Promise<string>;
-  // realtime-22: seat retention across reconnect
   seatReserve(...args: string[]): Promise<string>;
   seatReclaim(...args: string[]): Promise<string>;
   seatSweepExpired(...args: string[]): Promise<string>;
-  // room-seat-caps/02: Seat Eviction (shrink)
   seatEvictShrink(...args: string[]): Promise<string>;
 }

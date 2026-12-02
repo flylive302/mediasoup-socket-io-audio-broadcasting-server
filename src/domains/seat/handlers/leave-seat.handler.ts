@@ -1,6 +1,3 @@
-/**
- * seat:leave - User leaves their seat
- */
 import { seatLeaveSchema } from "@src/socket/schemas.js";
 import { createHandler } from "@src/shared/handler.utils.js";
 import { emitToRoom } from "@src/shared/room-emit.js";
@@ -21,11 +18,10 @@ export const leaveSeatHandler = createHandler(
       return { success: false, error: result.error };
     }
 
-    // F-41: leaveSeat clears EVERY seat the user held; clear them all on clients.
+    // leaveSeat clears EVERY seat the user held; clear them all on clients.
     const cleared = result.clearedSeatIndices ?? [result.seatIndex];
     logger.info({ roomId, userId, clearedSeatIndices: cleared }, "User left seat");
 
-    // Broadcast to room (cascade-aware)
     for (const seatIndex of cleared) {
       emitToRoom(
         socket,
@@ -39,7 +35,7 @@ export const leaveSeatHandler = createHandler(
     // lucky-number/03: a vacated Seat can never win — drop the pick (REACT).
     void dropLuckyNumberPick(context.redis, roomId, userId);
 
-    // BL-001 FIX: Record room activity to prevent auto-close during seat actions
+    // Record room activity to prevent auto-close during seat actions
     context.autoCloseService
       .recordActivity(roomId)
       .catch((err) => reactError(err, { roomId, userId }, "Failed to record seat activity"));

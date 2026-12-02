@@ -21,18 +21,18 @@ export const seatReactionHandler = createHandler(
     const userId = String(socket.data.user.id);
     const { roomId, code } = payload;
 
-    // GATE — sender must be a room participant
+    // GATE
     if (!socket.rooms.has(roomId)) {
       return { success: false, error: Errors.NOT_IN_ROOM };
     }
 
-    // GATE — sender must currently occupy a Seat
+    // GATE
     const seatIndex = await context.seatRepository.getUserSeat(roomId, userId);
     if (seatIndex === null) {
       return { success: false, error: Errors.NOT_SEATED };
     }
 
-    // GATE — rate limit (~1 per 1.5s per sender)
+    // GATE
     const allowed = await context.rateLimiter.isAllowed(
       `seat:reaction:${userId}:${roomId}`,
       config.RATE_LIMIT_SEAT_REACTIONS_PER_WINDOW,
@@ -42,7 +42,7 @@ export const seatReactionHandler = createHandler(
       return { success: false, error: Errors.RATE_LIMITED };
     }
 
-    // EXECUTE — broadcast to everyone in the room, sender included
+    // EXECUTE
     broadcastToRoom(
       socket.nsp,
       roomId,

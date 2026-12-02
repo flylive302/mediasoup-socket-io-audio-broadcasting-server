@@ -1,6 +1,4 @@
 /**
- * Active app-scope slides registry (data access).
- *
  * App-scope slides broadcast to every live room (never the lobby). A user who
  * joins a room *after* the broadcast fired would otherwise miss it, so each
  * app-scope `slide:play` is recorded here for a short replay window and handed
@@ -39,7 +37,7 @@ interface StoredSlide {
 export class ActiveAppSlidesRepository {
   constructor(private readonly redis: Redis) {}
 
-  /** REACT — record an app-scope slide as active for the replay window. */
+  /** REACT */
   async record(payload: unknown, now: number = Date.now()): Promise<void> {
     const member: StoredSlide = {
       p: payload,

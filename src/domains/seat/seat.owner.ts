@@ -1,22 +1,11 @@
-/**
- * Seat Domain - Owner Verification
- *
- * Owner caching and verification logic for seat management.
- * Separated from seat.state.ts to keep only owner-related functionality.
- */
 import type { AppContext } from "@src/context.js";
 import { logger } from "@src/infrastructure/logger.js";
 import { Errors } from "@src/shared/errors.js";
-
-// ============== Constants ==============
 
 const OWNER_CACHE_TTL_MS = 30_000;
 const OWNER_BOOTSTRAP_TTL_MS = 300_000; // 5 minutes — for owners set at room creation
 const OWNER_FETCH_TIMEOUT_MS = 5_000;
 
-// ============== Owner Cache ==============
-
-// Owner cache to avoid fetching on every action
 const roomOwnerCache = new Map<
   string,
   { ownerId: string; expiresAt: number }
@@ -32,9 +21,6 @@ export function setRoomOwner(roomId: string, ownerId: string): void {
   });
 }
 
-/**
- * Clear owner cache for a room (called when room is closed)
- */
 export function clearRoomOwner(roomId: string): void {
   roomOwnerCache.delete(roomId);
 }
@@ -49,11 +35,6 @@ const pruneInterval = setInterval(() => {
 }, CACHE_PRUNE_INTERVAL_MS);
 pruneInterval.unref(); // Don't block process exit
 
-// ============== Owner Verification ==============
-
-/**
- * Fetch room owner from cache or Laravel API
- */
 export async function fetchRoomOwner(
   roomId: string,
   context: AppContext,
@@ -84,13 +65,8 @@ export async function fetchRoomOwner(
   return ownerId;
 }
 
-// ============== Authorization Result Type ==============
-
 type AuthResult = { allowed: true } | { allowed: false; error: string };
 
-/**
- * Shared authorization check pattern — DRY extraction of timing, logging, and error wrapping
- */
 async function withAuthCheck(
   checkFn: () => Promise<boolean>,
   roomId: string,
@@ -128,8 +104,6 @@ async function withAuthCheck(
   }
 }
 
-// ============== Public Verification Functions ==============
-//
 // SEAT-012: Auth Policy Documentation
 // Three tiers of authorization are intentionally maintained:
 //

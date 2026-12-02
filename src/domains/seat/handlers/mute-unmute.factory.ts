@@ -1,8 +1,3 @@
-/**
- * SEAT-010: Shared factory for mute/unmute handlers to eliminate code duplication.
- * Both handlers share identical logic — only the mute value, producer action,
- * error constant, and log message differ.
- */
 import { seatMuteSchema } from "@src/socket/schemas.js";
 import { createHandler } from "@src/shared/handler.utils.js";
 import { verifyRoomModerationTarget } from "@src/domains/seat/seat.owner.js";
@@ -60,7 +55,6 @@ export function createMuteHandler(config: MuteConfig) {
 
       const targetUserIdStr = String(targetUserId);
 
-      // Find user's seat using Redis
       const seatIndex = await context.seatRepository.getUserSeat(
         roomId,
         targetUserIdStr,
@@ -70,7 +64,6 @@ export function createMuteHandler(config: MuteConfig) {
         return { success: false, error: Errors.USER_NOT_SEATED };
       }
 
-      // Update mute status in Redis
       const success = await context.seatRepository.setMute(
         roomId,
         seatIndex,
@@ -85,13 +78,12 @@ export function createMuteHandler(config: MuteConfig) {
         `User ${config.logAction}`,
       );
 
-      // Server-side producer pause/resume
       const targetClient = context.clientManager
         .getClientsInRoom(roomId)
         .find((c) => String(c.userId) === targetUserIdStr);
 
       if (targetClient) {
-        // dj-talk-over/01: admin mute/unmute targets the mic only — the
+        // admin mute/unmute targets the mic only — the
         // registry is keyed by `source`, and "this user's voice" always
         // means the "mic" entry, never "music".
         const audioProducerId = targetClient.producers.get("mic");
@@ -113,7 +105,7 @@ export function createMuteHandler(config: MuteConfig) {
         isMuted: config.muted,
       }, context.cascadeRelay);
 
-      // realtime-09: a moderator mute (pause) / unmute (resume) is server-enforced,
+      // a moderator mute (pause) / unmute (resume) is server-enforced,
       // so it changes the broadcast mix's resumed-producer set → restart FFmpeg on
       // the new topology. No-op unless this Room is publishing HLS.
       context.broadcastController.onSpeakerChange(roomId);

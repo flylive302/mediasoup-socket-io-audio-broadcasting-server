@@ -1,6 +1,3 @@
-/**
- * seat:invite - Owner/Admin invites user to a seat
- */
 import { seatInviteSchema } from "@src/socket/schemas.js";
 import { createHandler } from "@src/shared/handler.utils.js";
 import { verifyRoomManager } from "@src/domains/seat/seat.owner.js";
@@ -9,7 +6,6 @@ import { Errors } from "@src/shared/errors.js";
 import { broadcastToRoom } from "@src/shared/room-emit.js";
 
 
-// Invite expiry in seconds (30 seconds TTL in Redis)
 const INVITE_EXPIRY_SECONDS = 30;
 
 export const inviteSeatHandler = createHandler(
@@ -30,7 +26,6 @@ export const inviteSeatHandler = createHandler(
 
     const targetUserIdStr = String(targetUserId);
 
-    // SEAT-011: Check if target user is already seated (anywhere in this room)
     const existingSeat = await context.seatRepository.getUserSeat(
       roomId,
       targetUserIdStr,
@@ -39,13 +34,11 @@ export const inviteSeatHandler = createHandler(
       return { success: false, error: Errors.SEAT_TAKEN };
     }
 
-    // Check if the target seat itself is occupied (by anyone)
     const seatData = await context.seatRepository.getSeatOccupant(roomId, seatIndex);
     if (seatData) {
       return { success: false, error: Errors.SEAT_OCCUPIED };
     }
 
-    // Check if there's already a pending invite for this seat (using Redis)
     const existingInvite = await context.seatRepository.getInvite(
       roomId,
       seatIndex,
@@ -81,7 +74,7 @@ export const inviteSeatHandler = createHandler(
       invitedUserId: targetUserId,
     }, context.cascadeRelay);
 
-    // BL-007 FIX: userId-only — frontend looks up inviter from participants
+    // userId-only — frontend looks up inviter from participants
     const inviteEvent = {
       seatIndex,
       invitedById: socket.data.user.id,

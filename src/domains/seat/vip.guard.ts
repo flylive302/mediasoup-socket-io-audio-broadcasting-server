@@ -13,16 +13,12 @@ import type { Server } from "socket.io";
 import type { UserSocketRepository } from "@src/integrations/laravel/user-socket.repository.js";
 import { logger } from "@src/infrastructure/logger.js";
 
-// ============== Constants ==============
-
 /**
  * Minimum VIP level thresholds for protections.
  * Must stay in sync with Laravel VipLevelSeeder privilege assignments.
  */
 const VIP_ANTI_MUTE_MIN_LEVEL = 4;
 const VIP_ANTI_KICK_MIN_LEVEL = 5;
-
-// ============== Guard Functions ==============
 
 /**
  * Check if a target user has VIP anti-mute protection.
@@ -52,13 +48,11 @@ export async function isVipAntiKickProtected(
   return vipLevel >= VIP_ANTI_KICK_MIN_LEVEL;
 }
 
-// ============== Internal Helpers ==============
-
 /**
  * Retrieve the VIP level for a target user from their active socket data.
  * Returns 0 if user has no active sockets or vip_level is not set.
  *
- * P-5 FIX: First checks local sockets (O(k), zero network cost), then falls
+ * First checks local sockets (O(k), zero network cost), then falls
  * back to cross-instance fetchSockets() via the Redis adapter. This ensures
  * VIP protection works in multi-instance deployments where the target user
  * may be connected to a different MSAB instance.
@@ -82,7 +76,7 @@ async function getTargetVipLevel(
     }
   }
 
-  // P-5 FIX: Slow path — user is on a remote instance.
+  // Slow path — user is on a remote instance.
   // Use fetchSockets() which queries across all instances via Redis adapter.
   try {
     const remoteSockets = await io.in(socketIds).fetchSockets();

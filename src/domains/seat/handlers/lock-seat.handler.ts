@@ -1,6 +1,3 @@
-/**
- * seat:lock - Owner/Admin locks a seat (kicks user if occupied)
- */
 import { seatLockSchema } from "@src/socket/schemas.js";
 import { createHandler } from "@src/shared/handler.utils.js";
 import {
@@ -55,7 +52,6 @@ export const lockSeatHandler = createHandler(
 
     const kicked = lockResult.kicked;
 
-    // If someone was kicked, notify room and close ALL their producers
     if (kicked) {
       broadcastToRoom(
         socket.nsp,
@@ -84,7 +80,7 @@ export const lockSeatHandler = createHandler(
         });
       }
 
-      // dj-talk-over/02: release the room's music mutex + broadcast stop if
+      // release the room's music mutex + broadcast stop if
       // the kicked user held it — a no-op otherwise (kicking a non-DJ must
       // never touch the room's music).
       await releaseMusicPlayerForUser(

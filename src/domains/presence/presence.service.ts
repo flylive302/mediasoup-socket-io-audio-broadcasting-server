@@ -1,7 +1,7 @@
 /**
  * DM Presence — connection-count presence keyed per-user in shared Redis.
  *
- * dm-realtime-platform/07 (Fable design, binding). Presence is derived purely
+ * Presence is derived purely
  * from Socket.IO connection lifecycle, never a client heartbeat:
  *
  * - connect:    INCR presence:conn:{userId} + EXPIRE (TTL). 0→1 transition
@@ -85,9 +85,6 @@ export class PresenceService {
     }
   }
 
-  /**
-   * GATE-free read: batch presence snapshot for a subscribe request.
-   */
   async snapshot(userIds: number[]): Promise<Record<number, boolean>> {
     if (userIds.length === 0) return {};
 
@@ -112,12 +109,6 @@ export class PresenceService {
     });
   }
 
-  /**
-   * Start the per-instance TTL-refresh sweep: every SWEEP_INTERVAL_MS,
-   * re-EXPIRE the presence key of every user with at least one socket
-   * connected to THIS instance (ClientManager is instance-local). Mirrors
-   * AutoCloseJob's start/stop interval pattern.
-   */
   start(): void {
     if (this.sweepTimer) {
       logger.warn("Presence sweep already running");

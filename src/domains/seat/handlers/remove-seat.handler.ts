@@ -1,6 +1,3 @@
-/**
- * seat:remove - Owner removes user from their seat
- */
 import { seatRemoveSchema } from "@src/socket/schemas.js";
 import { createHandler } from "@src/shared/handler.utils.js";
 import { emitToRoom } from "@src/shared/room-emit.js";
@@ -22,7 +19,6 @@ export const removeSeatHandler = createHandler(
       return { success: false, error: ownership.error };
     }
 
-    // VIP anti-kick guard
     const isProtected = await isVipAntiKickProtected(
       context.io,
       context.userSocketRepository,
@@ -43,14 +39,13 @@ export const removeSeatHandler = createHandler(
       return { success: false, error: result.error };
     }
 
-    // F-41: removeSeat (leaveSeat) clears EVERY seat the user held.
+    // removeSeat (leaveSeat) clears EVERY seat the user held.
     const cleared = result.clearedSeatIndices ?? [result.seatIndex];
     logger.info(
       { roomId, targetUserId, clearedSeatIndices: cleared, removedBy: requesterId },
       "User removed from seat",
     );
 
-    // Broadcast to room (cascade-aware)
     for (const seatIndex of cleared) {
       emitToRoom(
         socket,
