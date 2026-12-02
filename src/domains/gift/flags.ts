@@ -182,7 +182,7 @@ export function giftCatalogTtlMs(): number {
   return current.GIFT_CATALOG_TTL_MS;
 }
 
-/** ticket 05: number of sender-partitioned flush workers (1 = single flush). */
+/** number of sender-partitioned flush workers (1 = single flush). */
 export function giftFlushPartitions(): number {
   return current.GIFT_FLUSH_PARTITIONS;
 }

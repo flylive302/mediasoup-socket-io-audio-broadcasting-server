@@ -1,5 +1,5 @@
 /**
- * luckyNumber:pick — a seated user locks in a guess (lucky-number/02).
+ * luckyNumber:pick — a seated user locks in a guess.
  *
  * GATE: feature flag, sender in room, sender occupies a Seat, the named round
  *       is live (memory, else the Redis mirror for cascaded rooms), not past
@@ -30,23 +30,23 @@ export const luckyNumberPickHandler = createHandler(
     const userId = String(socket.data.user.id);
     const { roomId, roundId, number } = payload;
 
-    // GATE — feature flag
+    // GATE
     if (!config.LUCKY_NUMBER_ENABLED) {
       return { success: false, error: Errors.LUCKY_NUMBER_DISABLED };
     }
 
-    // GATE — sender must be a room participant
+    // GATE
     if (!socket.rooms.has(roomId)) {
       return { success: false, error: Errors.NOT_IN_ROOM };
     }
 
-    // GATE — only Speakers (seated users) play
+    // GATE
     const seatIndex = await context.seatRepository.getUserSeat(roomId, userId);
     if (seatIndex === null) {
       return { success: false, error: Errors.NOT_SEATED };
     }
 
-    // GATE — the named round must be the live one
+    // GATE
     const round = await findRound(context, roomId);
     if (!round || round.roundId !== roundId) {
       return { success: false, error: Errors.LUCKY_NUMBER_NO_ROUND };

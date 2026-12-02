@@ -7,7 +7,7 @@
  * inline before this ticket: while the room gift ticker is on
  * (`GIFT_ROOM_TICK_MS > 0`), the win rides the next merged `gift:batch` tick
  * instead of a direct emit — never dropped, just carried on the ticker's
- * cadence (gift-authority-tick-fanout 14). Ticker off → emit directly.
+ * cadence. Ticker off → emit directly.
  */
 import type { Server } from "socket.io";
 import { giftRoomTickMs } from "./flags.js";

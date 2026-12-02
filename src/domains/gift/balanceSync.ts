@@ -1,6 +1,6 @@
 /**
  * gift-authority-tick-fanout 11 — the one place the reserved-debit ledger
- * (ledger.ts, ticket 10) is wired into live traffic.
+ * (ledger.ts) is wired into live traffic.
  *
  * Callers (all REACT unless noted):
  *   - giftBuffer      after every booking response → reconcile per sender
@@ -68,13 +68,13 @@ export function balanceAuthorityMode(): GiftFlags["GIFT_BALANCE_AUTHORITY"] {
   return ledger === null ? "off" : giftBalanceAuthority();
 }
 
-/** ticket 12: rejections are real only in `redis` mode. */
+/** rejections are real only in `redis` mode. */
 export function balanceAuthorityEnforcing(): boolean {
   return balanceAuthorityMode() === "redis";
 }
 
 /**
- * ticket 12: current spendable + seq for a refusal ack. Null when cold or
+ * current spendable + seq for a refusal ack. Null when cold or
  * unreachable — the ack then omits the balance rather than guessing.
  */
 export async function readSpendable(userId: number): Promise<{ spendable: number; seq: number } | null> {
@@ -91,7 +91,7 @@ export async function readSpendable(userId: number): Promise<{ spendable: number
 }
 
 /**
- * ticket 12: rewrite a backend balance payload so the client sees SPENDABLE
+ * rewrite a backend balance payload so the client sees SPENDABLE
  * coins (db − pending) plus the ledger `seq`; diamonds/XP pass through.
  * Only meaningful in redis mode — callers pass the reconcile result.
  */

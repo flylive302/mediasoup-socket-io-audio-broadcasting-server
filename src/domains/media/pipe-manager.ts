@@ -104,7 +104,6 @@ export class PipeManager {
       paused: false,
     });
 
-    // Track for cleanup
     this.trackTransport(roomId, transport);
 
     const tuple = transport.tuple;
@@ -192,7 +191,6 @@ export class PipeManager {
     transport: mediasoup.types.PlainTransport;
     producer: mediasoup.types.Producer;
   }> {
-    // Connect to origin's ip:port
     await transport.connect({
       ip: originInfo.ip,
       port: originInfo.port,
@@ -223,7 +221,7 @@ export class PipeManager {
     return { transport, producer };
   }
 
-  // ─── Reverse pipe (edge speaker → origin) ──────────────────────
+  // Reverse pipe (edge speaker → origin)
   //
   // Mirrors the forward pattern but with edge as sender and origin as
   // receiver: edge consumes its local producer and sends RTP to origin;
@@ -362,7 +360,7 @@ export class PipeManager {
     this.trackTransport(roomId, transport);
     this.pendingReverseInbound.set(transport.id, transport);
 
-    // F-43: auto-drain pendingReverseInbound when the transport closes — both
+    // auto-drain pendingReverseInbound when the transport closes — both
     // via the explicit close paths (finalize, closeReverseInboundByEdgeProducer
     // already delete the entry) and the room-cleanup path (closePipes closes
     // every tracked transport but only `roomPipes` had a close-observer).
@@ -498,7 +496,6 @@ export class PipeManager {
     return true;
   }
 
-  /** Close all pipe transports for a room */
   async closePipes(roomId: string): Promise<void> {
     const transports = this.roomPipes.get(roomId);
     if (!transports || transports.length === 0) return;
@@ -518,12 +515,9 @@ export class PipeManager {
     );
   }
 
-  /** Get count of active pipe transports for a room */
   getPipeCount(roomId: string): number {
     return this.roomPipes.get(roomId)?.length ?? 0;
   }
-
-  // ─── Private ────────────────────────────────────────────────────
 
   private trackTransport(
     roomId: string,
@@ -536,7 +530,6 @@ export class PipeManager {
     }
     list.push(transport);
 
-    // Auto-remove on transport close
     transport.observer.on("close", () => {
       const pipes = this.roomPipes.get(roomId);
       if (pipes) {

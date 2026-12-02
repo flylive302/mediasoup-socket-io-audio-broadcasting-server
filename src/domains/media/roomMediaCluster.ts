@@ -27,24 +27,22 @@ interface DistributionRouter {
 }
 
 export class RoomMediaCluster {
-  /** Source router where speakers produce */
   private sourceRouter: RouterManager | null = null;
 
-  /** Distribution routers where listeners consume */
   private readonly distributionRouters: DistributionRouter[] = [];
 
   /**
-   * F-29: in-flight distribution-router creation. A burst of N concurrent
+   * in-flight distribution-router creation. A burst of N concurrent
    * listeners would otherwise each see "no router with capacity" and spawn
    * its own router (N routers instead of 1, exhausting workers). Concurrent
    * callers needing a new router await this single promise instead.
    */
   private pendingDistRouter: Promise<DistributionRouter> | null = null;
 
-  /** Maps transportId → which DistributionRouter owns it (PERF-LOW-001: O(1) lookup) */
+  /** Maps transportId → which DistributionRouter owns it (O(1) lookup) */
   private readonly transportOwnership = new Map<string, DistributionRouter>();
 
-  /** Maps consumerId → DistributionRouter for O(1) lookup (PERF-MED-001) */
+  /** Maps consumerId → DistributionRouter for O(1) lookup */
   private readonly consumerOwnership = new Map<string, DistributionRouter>();
 
   /** Tracks sourceProducerIds for piping to new distribution routers */
@@ -52,7 +50,6 @@ export class RoomMediaCluster {
 
 
 
-  /** ActiveSpeakerDetector reference for cleanup */
   private activeSpeakerDetector: { stop(): void } | null = null;
 
   constructor(
@@ -60,27 +57,21 @@ export class RoomMediaCluster {
     private readonly logger: Logger,
   ) {}
 
-  // ─────────────────────────────────────────────────────────────────
   // Public Accessors (RouterManager-compatible interface)
-  // ─────────────────────────────────────────────────────────────────
 
-  /** Source router — used for rtpCapabilities and speaker operations */
   get router(): mediasoup.types.Router | null {
     return this.sourceRouter?.router ?? null;
   }
 
-  /** Audio observer from source router */
   get audioObserver(): mediasoup.types.AudioLevelObserver | null {
     return this.sourceRouter?.audioObserver ?? null;
   }
 
-  /** Source router's worker (primary worker for this room) */
   get worker(): mediasoup.types.Worker {
     if (!this.sourceRouter) throw new Error("Cluster not initialized");
     return this.sourceRouter.worker;
   }
 
-  /** All worker PIDs used by this cluster (source + distribution) */
   getWorkerPids(): number[] {
     const pids: number[] = [];
     if (this.sourceRouter) pids.push(this.sourceRouter.worker.pid);
@@ -90,13 +81,12 @@ export class RoomMediaCluster {
     return pids;
   }
 
-  /** Total listener count across all distribution routers */
   getListenerCount(): number {
     return this.distributionRouters.reduce((sum, d) => sum + d.listenerCount, 0);
   }
 
   /**
-   * observability-audio-quality 02: every live client leg in this cluster.
+   * every live client leg in this cluster.
    *
    * BOTH halves are required. Participant producers register on the source
    * router (`registerProducer`) and participant consumers register on a
@@ -115,11 +105,6 @@ export class RoomMediaCluster {
     return handles;
   }
 
-  // ─────────────────────────────────────────────────────────────────
-  // Initialization
-  // ─────────────────────────────────────────────────────────────────
-
-  /** Initialize the source router on the least-loaded worker */
   async initialize(): Promise<void> {
     const worker = this.workerManager.getLeastLoadedWorker();
     const webRtcServer = this.workerManager.getWebRtcServer(worker);
@@ -134,14 +119,9 @@ export class RoomMediaCluster {
     );
   }
 
-  /** Store detector reference for cleanup on close */
   setActiveSpeakerDetector(detector: { stop(): void }): void {
     this.activeSpeakerDetector = detector;
   }
-
-  // ─────────────────────────────────────────────────────────────────
-  // Transport Management
-  // ─────────────────────────────────────────────────────────────────
 
   /**
    * Create a WebRTC transport.
@@ -154,7 +134,6 @@ export class RoomMediaCluster {
     if (!this.sourceRouter) throw new Error("Cluster not initialized");
 
     if (isProducer) {
-      // Speakers always produce on the source router
       const transport = await this.sourceRouter.createWebRtcTransport(true);
       // Producer transports don't belong to a DistributionRouter — skip ownership map
       return transport;
@@ -162,7 +141,7 @@ export class RoomMediaCluster {
 
     // Listeners consume on a distribution router. getOrCreateDistributionRouter
     // has ALREADY reserved a listener slot (incremented listenerCount) for us
-    // — F-30: the slot must be reserved before the await, otherwise concurrent
+    // — the slot must be reserved before the await, otherwise concurrent
     // callers all pass the capacity check against the same pre-increment value
     // and over-fill the router. Release the reservation if transport creation
     // fails (the close-observer handles the normal-lifecycle decrement).
@@ -176,7 +155,6 @@ export class RoomMediaCluster {
     }
     this.transportOwnership.set(transport.id, distRouter);
 
-    // ARCH-001 FIX: Decrement listener count when transport closes
     transport.observer.on("close", () => {
       distRouter.listenerCount = Math.max(0, distRouter.listenerCount - 1);
       this.transportOwnership.delete(transport.id);
@@ -198,7 +176,6 @@ export class RoomMediaCluster {
     return transport;
   }
 
-  /** Find a transport across all routers */
   getTransport(
     transportId: string,
   ): mediasoup.types.WebRtcTransport | undefined {
@@ -209,10 +186,6 @@ export class RoomMediaCluster {
     // Fallback: check source router (producer transports)
     return this.sourceRouter?.getTransport(transportId);
   }
-
-  // ─────────────────────────────────────────────────────────────────
-  // Producer Management
-  // ─────────────────────────────────────────────────────────────────
 
   /**
    * Register a producer on the source router and pipe it to all
@@ -237,17 +210,15 @@ export class RoomMediaCluster {
       this.sourceProducerIds.delete(producer.id);
     });
 
-    // Pipe to all existing distribution routers
     await this.pipeProducerToAllDistributionRouters(producer.id);
   }
 
-  /** Get a producer from the source router */
   getProducer(producerId: string): mediasoup.types.Producer | undefined {
     return this.sourceRouter?.getProducer(producerId);
   }
 
   /**
-   * realtime-17b: count of live, RESUMED audio source producers — i.e. speakers
+   * count of live, RESUMED audio source producers — i.e. speakers
    * actually emitting RTP right now (paused = manager-muted = no RTP). This is the
    * exact set the broadcast SpeakerMixer feeds FFmpeg, so it's the authoritative
    * "is anyone broadcastable?" signal used to gate the interactive→broadcast flip:
@@ -304,15 +275,11 @@ export class RoomMediaCluster {
     return out;
   }
 
-  // ─────────────────────────────────────────────────────────────────
-  // Consumer Management
-  // ─────────────────────────────────────────────────────────────────
-
   /**
    * Check if a listener can consume the given source producer on the
    * distribution router that owns the listener's transport.
    *
-   * Checking router[0] as a proxy (old ARCH-LOW-001b assumption: "all routers
+   * Checking router[0] as a proxy (old assumption: "all routers
    * have identical piped sets") gave false positives exactly when a pipe to
    * ONE router had failed — canConsume said yes, consume() then threw
    * "not piped" for that router's listeners only (asymmetric audibility).
@@ -344,7 +311,6 @@ export class RoomMediaCluster {
     rtpCapabilities: mediasoup.types.RtpCapabilities,
     clientLeg?: ClientLeg,
   ): Promise<mediasoup.types.Consumer> {
-    // Find which distribution router owns this transport
     const dist = this.findDistributionRouterForTransport(transportId);
     if (!dist) {
       throw new Error(
@@ -365,7 +331,6 @@ export class RoomMediaCluster {
       throw new Error(`Transport ${transportId} not found`);
     }
 
-    // Create consumer using the piped producer
     const consumer = await transport.consume({
       producerId: pipedProducerId,
       rtpCapabilities,
@@ -373,8 +338,6 @@ export class RoomMediaCluster {
       appData: { sourceProducerId },
     });
 
-    // CQ-002 FIX: Combined cleanup for both close events (was 4 listeners, now 2)
-    // PERF-MED-001: Track consumer ownership for O(1) lookup
     this.consumerOwnership.set(consumer.id, dist);
     const cleanup = () => {
       this.consumerOwnership.delete(consumer.id);
@@ -388,7 +351,6 @@ export class RoomMediaCluster {
     return consumer;
   }
 
-  /** Find a consumer across all distribution routers (PERF-MED-001: O(1) via ownership map) */
   getConsumer(consumerId: string): mediasoup.types.Consumer | undefined {
     // Fast path: check ownership map
     const dist = this.consumerOwnership.get(consumerId);
@@ -404,16 +366,12 @@ export class RoomMediaCluster {
 
 
 
-  // ─────────────────────────────────────────────────────────────────
-  // Distribution Router Management
-  // ─────────────────────────────────────────────────────────────────
-
   /**
    * Get the least loaded distribution router, or create a new one
    * if all are at capacity.
    */
   private async getOrCreateDistributionRouter(): Promise<DistributionRouter> {
-    // F-30: scan + reserve synchronously. There is NO await between the
+    // scan + reserve synchronously. There is NO await between the
     // capacity check and the increment, so the slot reservation is atomic
     // relative to other callers (JS is single-threaded). Caller must release
     // the slot if it fails to use it.
@@ -424,7 +382,7 @@ export class RoomMediaCluster {
       }
     }
 
-    // None with capacity — F-29: coalesce concurrent creation so a burst
+    // None with capacity — coalesce concurrent creation so a burst
     // creates ONE new router, not one per caller.
     if (!this.pendingDistRouter) {
       this.pendingDistRouter = this.createDistributionRouter().finally(() => {
@@ -443,16 +401,12 @@ export class RoomMediaCluster {
     return this.getOrCreateDistributionRouter();
   }
 
-  /**
-   * Create a new distribution router on a different worker than the source.
-   * Pipes all existing source producers to the new router.
-   */
   private async createDistributionRouter(): Promise<DistributionRouter> {
     if (!this.sourceRouter?.router) {
       throw new Error("Source router not initialized");
     }
 
-    // prod-bugs 09: MUST be a different worker than the source router's —
+    // MUST be a different worker than the source router's —
     // pipeToRouter reuses the source producer's id for the pipe producer, and
     // ids are worker-global, so a same-worker pipe always throws
     // "Channel request handler with ID … already exists".
@@ -499,13 +453,6 @@ export class RoomMediaCluster {
     return dist;
   }
 
-  // ─────────────────────────────────────────────────────────────────
-  // Pipe Transport Logic
-  // ─────────────────────────────────────────────────────────────────
-
-  /**
-   * Pipe a source producer to all existing distribution routers.
-   */
   private async pipeProducerToAllDistributionRouters(
     sourceProducerId: string,
   ): Promise<void> {
@@ -515,10 +462,6 @@ export class RoomMediaCluster {
     await Promise.all(promises);
   }
 
-  /**
-   * Pipe a single producer from source router to a distribution router.
-   * Stores the mapping from sourceProducerId → pipedProducerId.
-   */
   private async pipeProducerToDistributionRouter(
     sourceProducerId: string,
     dist: DistributionRouter,
@@ -538,7 +481,7 @@ export class RoomMediaCluster {
     try {
       // Transient pipe failures (worker churn, in-flight transport teardown)
       // must not leave a speaker permanently inaudible on this router — retry
-      // before giving up (2026-07-10 audio review: asymmetric audibility).
+      // before giving up (asymmetric audibility).
       const { pipeProducer } = await retryAsync(
         () =>
           sourceRouter.pipeToRouter({
@@ -546,7 +489,7 @@ export class RoomMediaCluster {
             router: distRouter,
           }),
         {
-          // prod-bugs 09: "handler already exists" = the pipe producer is
+          // "handler already exists" = the pipe producer is
           // half-created (partial first attempt or same-worker collision) —
           // repeating the identical call can only collide again. Fail fast so
           // the caller tears the router down and the client retries cleanly.
@@ -590,21 +533,12 @@ export class RoomMediaCluster {
     }
   }
 
-  // ─────────────────────────────────────────────────────────────────
-  // Cleanup
-  // ─────────────────────────────────────────────────────────────────
-
-  /**
-   * Close the entire cluster — source + all distribution routers.
-   */
   async close(): Promise<void> {
-    // Stop active speaker detector
     if (this.activeSpeakerDetector) {
       this.activeSpeakerDetector.stop();
       this.activeSpeakerDetector = null;
     }
 
-    // Close all distribution routers
     for (const dist of this.distributionRouters) {
       try {
         await dist.routerManager.close();
@@ -615,7 +549,6 @@ export class RoomMediaCluster {
     }
     this.distributionRouters.length = 0;
 
-    // Close source router
     if (this.sourceRouter) {
       try {
         await this.sourceRouter.close();
@@ -631,11 +564,6 @@ export class RoomMediaCluster {
     this.consumerOwnership.clear();
   }
 
-  // ─────────────────────────────────────────────────────────────────
-  // Helpers
-  // ─────────────────────────────────────────────────────────────────
-
-  /** Find which distribution router owns a given transport (PERF-LOW-001: O(1) via map) */
   private findDistributionRouterForTransport(
     transportId: string,
   ): DistributionRouter | undefined {

@@ -63,7 +63,7 @@ const RTP_GAUGES: Readonly<
 };
 
 /**
- * Publish one tick's deep RTP distributions (observability-audio-quality 02).
+ * Publish one tick's deep RTP distributions.
  *
  * 🔴 THE RESET SCOPE IS THE POINT. This resets ONLY the RTP gauges and
  * `publishQualityDistributions` resets ONLY the score gauges — never a shared

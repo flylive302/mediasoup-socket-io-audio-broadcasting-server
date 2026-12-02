@@ -15,7 +15,6 @@ import {
   type LuckyNumberRound,
 } from "./lucky-number.round.js";
 
-/** Winners = every user whose pick equals the drawn number. */
 export function computeWinners(
   picks: Record<string, number>,
   drawn: number,
@@ -26,7 +25,7 @@ export function computeWinners(
 }
 
 /**
- * Safety net for lucky-number/03: keep only picks whose user is STILL seated.
+ * Safety net: keep only picks whose user is STILL seated.
  * The seat-vacate paths already `dropPick`; this covers a dropped Redis write
  * or a vacate that raced the timer. On a seat-read failure the pick is kept
  * (never punish a player for our outage).

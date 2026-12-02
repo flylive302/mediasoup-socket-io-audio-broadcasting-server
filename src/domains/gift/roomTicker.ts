@@ -1,12 +1,12 @@
 /**
- * gift-authority-tick-fanout 14: per-room gift tick fan-out.
+ * per-room gift tick fan-out.
  *
  * REACT only — this module never gates or executes anything; it only
  * accumulates already-accepted gift legs and lucky room results and emits
  * them as one merged `gift:batch` per room per tick, bounding how many
  * messages a phone in a spammed room receives per second.
  *
- * ── Sender exclusion ────────────────────────────────────────────────────
+ * Sender exclusion
  * `emitToRoom` (the helper the direct/legacy gift emits use) excludes the
  * sender via `socket.to(roomId)`. A merged batch has no single sender socket
  * to exclude from — one batch can carry legs from several senders — so this
@@ -15,14 +15,14 @@
  * gift a second time (it already rendered on tap). This is a deliberate
  * shape difference from the legacy per-recipient emit, not an oversight.
  *
- * ── Timer lifecycle ─────────────────────────────────────────────────────
+ * Timer lifecycle
  * A room's timer starts only on its first `enqueueGift`/`enqueueLucky` call
  * after being empty, runs on `giftRoomTickMs()` (read fresh every tick —
  * never cached), and is `unref()`'d so it never keeps the process alive. A
  * tick that finds nothing to emit stops and discards the room's timer; the
  * room is re-created lazily on the next enqueue.
  *
- * ── Cap and spill ───────────────────────────────────────────────────────
+ * Cap and spill
  * At most 200 merged items go out per emit. A room with more accumulates the
  * remainder and keeps ticking (or, on drain, keeps emitting synchronously)
  * until empty. Lucky entries are never capped or dropped — only gift items
@@ -90,7 +90,6 @@ export function initRoomTicker(io: Server, relaySource: CascadeRelaySource): voi
   relaySourceRef = relaySource;
 }
 
-/** Test-only: reset all module state (open timers, accumulators, wiring). */
 export function resetRoomTickerForTests(): void {
   for (const acc of rooms.values()) {
     if (acc.timer) clearInterval(acc.timer);
@@ -129,7 +128,6 @@ function stopRoom(roomId: string, acc: RoomAccumulator): void {
   rooms.delete(roomId);
 }
 
-/** Accumulate one accepted gift leg into its room. Starts the room's timer if idle. */
 export function enqueueGift(roomId: string, item: GiftBatchItemInput): void {
   const acc = getOrCreateRoom(roomId);
   const key = mergeKey(item.senderId, item.giftId, item.recipientIds);

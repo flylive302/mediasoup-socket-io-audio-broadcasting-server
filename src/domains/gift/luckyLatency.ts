@@ -1,5 +1,5 @@
 /**
- * gift-cashback-latency 01 (D0): tap → sender-sees-lucky-result latency.
+ * tap → sender-sees-lucky-result latency.
  *
  * Observes `flylive_gift_lucky_result_latency_seconds{path}` at the moment MSAB
  * emits a `lucky:result` to the SENDER. The clock start is the payload's
@@ -7,7 +7,7 @@
  * by MSAB's own gift gate (`timestamp: Date.now()` in giftHandler.ts), carried
  * through Laravel unchanged and echoed back on the result payload.
  *
- * ── Clock note ──────────────────────────────────────────────────────────
+ * Clock note
  * Both ends of the subtraction are MSAB's `Date.now()`, never a Laravel
  * timestamp. `path="inline"` emits from the same flush that POSTed the batch,
  * but the gate that stamped the tap may have run on another instance, and a

@@ -28,14 +28,11 @@ export class RouterManager {
   public readonly worker: mediasoup.types.Worker;
   private readonly webRtcServer: mediasoup.types.WebRtcServer | null;
 
-  // Store transports for lookups during connect/produce/consume
   private readonly transports = new Map<
     string,
     mediasoup.types.WebRtcTransport
   >();
-  // Track consumers for resume/close
   private readonly consumers = new Map<string, mediasoup.types.Consumer>();
-  // Track producers for mute/close
   private readonly producers = new Map<string, mediasoup.types.Producer>();
 
   // observability-audio-quality 02: which registered streams belong to a real
@@ -137,9 +134,6 @@ export class RouterManager {
     return this.transports.get(transportId);
   }
 
-  /**
-   * Find a consumer by ID.
-   */
   getConsumer(consumerId: string): mediasoup.types.Consumer | undefined {
     return this.consumers.get(consumerId);
   }
@@ -166,9 +160,6 @@ export class RouterManager {
     }
   }
 
-  /**
-   * Find a producer by ID.
-   */
   getProducer(producerId: string): mediasoup.types.Producer | undefined {
     return this.producers.get(producerId);
   }

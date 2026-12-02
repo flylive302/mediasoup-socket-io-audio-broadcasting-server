@@ -81,7 +81,7 @@ function applySnapshot(snapshot: {
   hasLoadedOnce = true;
   lastRefreshAt = Date.now();
 
-  // Proof metrics (ticket 09): pushed here rather than pulled via a
+  // Proof metrics: pushed here rather than pulled via a
   // Prometheus `collect()` hook — see metrics.ts's comment on why this
   // module must not be imported FROM metrics.ts.
   metrics.giftCatalogSize.set(catalog.size);
@@ -182,7 +182,6 @@ export function startGiftCatalog(
   scheduleRefreshTimer(laravelClient, logger);
 }
 
-/** Stop all timers (graceful shutdown / tests). */
 export function stopGiftCatalog(): void {
   stopped = true;
   if (refreshTimer) {
@@ -229,7 +228,6 @@ export function lastRefreshAgeMs(): number {
   return Date.now() - lastRefreshAt;
 }
 
-/** Test-only: reset all module state between test files/cases. */
 export function __resetGiftCatalogForTests(): void {
   stopGiftCatalog();
   catalog = new Map();

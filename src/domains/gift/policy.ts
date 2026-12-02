@@ -1,5 +1,5 @@
 /**
- * gift-authority-tick-fanout 12 — pure GATE: may this user send this gift?
+ * pure GATE: may this user send this gift?
  * Mirrors the backend's sendability rules on the room server so a refusal
  * happens before the room ever sees the tap. No I/O; every input is passed in.
  */

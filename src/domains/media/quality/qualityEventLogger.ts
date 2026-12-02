@@ -60,7 +60,6 @@ export class QualityEventLimiter {
     this.lastEmittedAt.set(key, now);
   }
 
-  /** Drop keys idle for `PRUNE_AFTER_INTERVALS` windows. */
   prune(now: number, minIntervalMs: number): void {
     const horizon = minIntervalMs * PRUNE_AFTER_INTERVALS;
     for (const [key, last] of this.lastEmittedAt) {

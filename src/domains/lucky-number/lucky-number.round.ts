@@ -1,10 +1,10 @@
 /**
- * Lucky Number — round state (lucky-number/01).
+ * Lucky Number — round state.
  *
  * One live round per room. Authoritative copy is in-memory on the instance
  * that started it (it owns the single `setTimeout`); a JSON mirror lives in
  * Redis with a TTL slightly longer than the round so late joiners and other
- * cascade instances can read it (ticket 03). Cooldown is a Redis key whose
+ * cascade instances can read it. Cooldown is a Redis key whose
  * TTL *is* the cooldown — no clock math, survives an instance swap.
  *
  * Data access only. No socket emits here — the handler owns EXECUTE.
@@ -28,7 +28,7 @@ export const luckyNumberRoundKey = (roomId: string) =>
   `room:${roomId}:luckyNumber`;
 export const luckyNumberCooldownKey = (roomId: string) =>
   `room:${roomId}:luckyNumber:cooldown`;
-/** Hash userId → picked number. Shared across cascade instances (lucky-number/02). */
+/** Hash userId → picked number. Shared across cascade instances. */
 export const luckyNumberPicksKey = (roomId: string) =>
   `room:${roomId}:luckyNumber:picks`;
 
@@ -118,7 +118,7 @@ export async function collectPicks(
   return picks;
 }
 
-/** What a late joiner / reconnecting client needs to render a live round (lucky-number/03). */
+/** What a late joiner / reconnecting client needs to render a live round. */
 export interface LuckyNumberSnapshot {
   roundId: string;
   endsAt: number;

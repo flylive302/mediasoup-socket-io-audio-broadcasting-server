@@ -20,7 +20,6 @@ import type { QualityDirection, QualitySample } from "./qualityAggregator.js";
 export class ScoreRegistry {
   private readonly samples = new Map<string, QualitySample>();
 
-  /** Upsert a leg's latest score. Called from the SFU's score push. */
   record(sample: QualitySample): void {
     this.samples.set(sample.streamId, sample);
   }
@@ -37,7 +36,6 @@ export class ScoreRegistry {
     return [...this.samples.values()];
   }
 
-  /** Number of live legs currently reporting. */
   get size(): number {
     return this.samples.size;
   }

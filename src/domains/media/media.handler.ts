@@ -1,11 +1,3 @@
-/**
- * CQ-001 FIX: Media handler migrated to createHandler.
- * All 7 socket events now use createHandler() for consistent:
- * - Zod validation
- * - Correlation IDs
- * - Error handling
- * - Duration metrics logging
- */
 import type * as mediasoup from "mediasoup";
 import type { AppContext } from "@src/context.js";
 import { logger } from "@src/infrastructure/logger.js";
@@ -74,7 +66,7 @@ const transportCreateHandler = createHandler(
       return { success: false, error: Errors.NOT_IN_ROOM };
     }
 
-    // SEC-MED-001: Limit transports per client (1 producer + 1 consumer max)
+    // Limit transports per client (1 producer + 1 consumer max)
     const client = context.clientManager.getClient(socket.id);
     if (client && client.transports.size >= 2) {
       return { success: false, error: Errors.TRANSPORT_LIMIT };
@@ -123,7 +115,7 @@ const transportConnectHandler = createHandler(
       return { success: false, error: Errors.TRANSPORT_NOT_FOUND };
     }
 
-    // prod-bugs 03 (webRtcTransport.connect flavor): same benign race as
+    // same benign race as
     // restartIce — teardown between GATE and the worker call.
     try {
       await transport.connect({
@@ -143,7 +135,7 @@ const transportConnectHandler = createHandler(
   },
 );
 
-// 2b. Restart ICE (msab-load-stability 10) — client transport recovery.
+// 2b. Restart ICE — client transport recovery.
 // GATE: transport must exist and belong to the caller's room; EXECUTE:
 // mediasoup regenerates ICE ufrag/pwd, client applies them via
 // transport.restartIce() and re-gathers candidates. No producer/consumer state
@@ -167,7 +159,7 @@ const transportRestartIceHandler = createHandler(
       return { success: false, error: Errors.TRANSPORT_NOT_FOUND };
     }
 
-    // prod-bugs 03: the transport can close between the GATE check and this
+    // the transport can close between the GATE check and this
     // call (disconnect teardown / room close), making the mediasoup worker
     // reject with InvalidStateError or "Channel request handler ... not
     // found". That race is benign — tell the client the transport is gone
@@ -227,10 +219,10 @@ const audioProduceHandler = createHandler(
     });
 
     // Track producer on client, keyed by `source` (not `kind`) so mic + music
-    // coexist for discovery by new joiners — dj-talk-over/01.
+    // coexist for discovery by new joiners.
     const client = context.clientManager.getClient(socket.id);
     if (client) {
-      // audio-pipe-observability/15: this map entry used to be overwritten
+      // this map entry used to be overwritten
       // outright. The displaced producer stayed live and cluster-registered —
       // still piped to the distribution routers, still consumable — so one user
       // ended up with TWO audible producers and was heard doubled by the whole
@@ -280,7 +272,7 @@ const audioProduceHandler = createHandler(
       }
     }
 
-    // realtime-09: a new speaker changes the broadcast mix topology. No-op unless
+    // a new speaker changes the broadcast mix topology. No-op unless
     // this Room is publishing HLS; otherwise re-syncs the mixer + restarts FFmpeg.
     context.broadcastController.onSpeakerChange(roomId);
 
@@ -304,7 +296,7 @@ const audioProduceHandler = createHandler(
 
       // Open the reverse pipe in the background, retrying with backoff —
       // a one-shot failure used to leave this speaker permanently silent to
-      // every other instance (2026-07-10 audio review). Still fire-and-forget
+      // every other instance. Still fire-and-forget
       // so local listeners never wait on the cross-instance handshake.
       const coordinator = context.cascadeCoordinator;
       void retryAsync(
@@ -365,7 +357,6 @@ const audioConsumeHandler = createHandler(
       return { success: false, error: Errors.CANNOT_CONSUME };
     }
 
-    // cluster.consume() resolves piped producer ID and creates consumer
     // As on the produce path: the ClientLeg opts this listener leg into
     // audio-quality sampling and carries no metric-label identity.
     const consumer = await cluster.consume(
@@ -421,7 +412,6 @@ const selfMuteHandler = createHandler(
       return { success: false, error: Errors.PRODUCER_NOT_FOUND };
     }
 
-    // RT-LOW-001: Verify requesting socket owns this producer
     if (producer.appData.userId !== socket.data.user.id) {
       return { success: false, error: Errors.NOT_PRODUCER_OWNER };
     }
@@ -445,7 +435,7 @@ const selfMuteHandler = createHandler(
       selfMuted: true,
     }, context.cascadeRelay);
 
-    // realtime-09: reconcile the mix (no-op in broadcast since the producer stays
+    // reconcile the mix (no-op in broadcast since the producer stays
     // resumed; matters if a pause happened just before a flip).
     context.broadcastController.onSpeakerChange(roomId);
 
@@ -466,7 +456,6 @@ const selfUnmuteHandler = createHandler(
       return { success: false, error: Errors.PRODUCER_NOT_FOUND };
     }
 
-    // RT-LOW-001: Verify requesting socket owns this producer
     if (producer.appData.userId !== socket.data.user.id) {
       return { success: false, error: Errors.NOT_PRODUCER_OWNER };
     }
@@ -487,7 +476,7 @@ const selfUnmuteHandler = createHandler(
       selfMuted: true,
     }, context.cascadeRelay);
 
-    // realtime-09: a resumed producer (re)enters the broadcast mix.
+    // a resumed producer (re)enters the broadcast mix.
     context.broadcastController.onSpeakerChange(roomId);
 
     // Reverse-pipe self-heal (long-mute audio loss): on an edge, the reverse
@@ -520,9 +509,7 @@ const selfUnmuteHandler = createHandler(
   },
 );
 
-// ─────────────────────────────────────────────────────────────────
 // REACT-stage helpers
-// ─────────────────────────────────────────────────────────────────
 
 export function reactOnProducerClose(
   producer: mediasoup.types.Producer,
@@ -538,7 +525,6 @@ export function reactOnProducerClose(
       client.producers.delete(source);
       client.isSpeaker = client.producers.size > 0;
     }
-    // CQ-LOW-001: Guard against double-close
     if (!producer.closed) producer.close();
 
     // Tear down the reverse pipe if we opened one. Origin will then close
@@ -559,7 +545,7 @@ export function reactOnProducerClose(
       userId: socket.data.user.id as number,
     }, context.cascadeRelay);
 
-    // realtime-09: speaker gone → drop it from the broadcast mix (restart FFmpeg
+    // speaker gone → drop it from the broadcast mix (restart FFmpeg
     // on the reduced set; a dead RTP input would otherwise freeze amix).
     context.broadcastController.onSpeakerChange(roomId);
   });
@@ -568,7 +554,7 @@ export function reactOnProducerClose(
 /**
  * REACT — retire the producer a re-produce is about to displace.
  *
- * audio-pipe-observability/15. `audio:produce` tracks one producer per
+ * `audio:produce` tracks one producer per
  * `source`, so a second produce for the same source replaces the map entry. It
  * used to replace it silently: the first producer stayed open and stayed piped
  * to every distribution router, so the room heard that speaker twice, and no
@@ -635,10 +621,6 @@ function closeDisplacedProducer(
       );
   }
 }
-
-// ─────────────────────────────────────────────────────────────────
-// Export: Register all media handlers on a socket
-// ─────────────────────────────────────────────────────────────────
 
 export const mediaHandler = (socket: Socket, context: AppContext) => {
   socket.on("transport:create", transportCreateHandler(socket, context));

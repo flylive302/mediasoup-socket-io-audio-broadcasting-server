@@ -1,5 +1,5 @@
 /**
- * gift-cashback-latency 08: show-once claim for lucky results — GATE.
+ * show-once claim for lucky results — GATE.
  *
  * Laravel delivers each lucky result (`lucky:result`, `lucky:no-draw` to the
  * sender; `lucky:room-result` to the room) through TWO paths for the same win:

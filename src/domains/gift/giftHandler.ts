@@ -36,7 +36,7 @@ export class GiftHandler {
   }
 
   async stop(): Promise<void> {
-    // gift-authority-tick-fanout 14: drain every room's accumulated
+    // drain every room's accumulated
     // gift:batch state before the buffer/sockets stop, so a room never loses
     // an accepted-but-unemitted tap on shutdown.
     flushAllRooms();
@@ -49,7 +49,7 @@ export class GiftHandler {
   }
 
   handle(socket: Socket, context: AppContext) {
-    // lucky-burst-draw 08/04: `gift:send` is the single burst wire event.
+    // `gift:send` is the single burst wire event.
     // New FE emits `recipientIds[]` (a real burst); stale/legacy FE keeps
     // emitting the scalar `recipientId` — normalized to a burst-of-1 here so
     // exactly one processing shape exists below the edge.
@@ -61,22 +61,17 @@ export class GiftHandler {
       })(socket, context),
     );
 
-    // ─────────────────────────────────────────────────────────────────
-    // Gift Prepare (Preload Signaling)
     // Sender signals recipient to preload asset before sending
-    // ─────────────────────────────────────────────────────────────────
     socket.on(
       "gift:prepare",
       createHandler("gift:prepare", prepareGiftSchema, async (payload, sock) => {
         const user = sock.data.user;
 
-        // GF-001 FIX: Verify sender is in the target room
         if (!sock.rooms.has(payload.roomId)) {
           return { success: false, error: Errors.NOT_IN_ROOM };
         }
 
-        // GF-004 FIX: Rate-limit prepare signals to prevent abuse
-        // GF-009 FIX: Use shared context.rateLimiter instead of duplicate instance
+        // Use shared context.rateLimiter instead of duplicate instance
         const allowed = await context.rateLimiter.isAllowed(
           `gift:prepare:${user.id}`,
           config.GIFT_RATE_LIMIT,
@@ -86,7 +81,7 @@ export class GiftHandler {
           return { success: false, error: Errors.RATE_LIMITED };
         }
 
-        // GF-005 FIX: Targeted emit to recipient only (saves bandwidth on N-2 uninvolved clients)
+        // Targeted emit to recipient only (saves bandwidth on N-2 uninvolved clients)
         const recipientSocketIds = await context.userSocketRepository.getSocketIds(payload.recipientId);
         if (recipientSocketIds.length > 0) {
           context.io.to(recipientSocketIds).emit("gift:prepare", {
@@ -101,7 +96,7 @@ export class GiftHandler {
   }
 
   /**
-   * lucky-burst-draw 08: the single burst pipeline behind `gift:send` —
+   * the single burst pipeline behind `gift:send` —
    * real bursts (`recipientIds[]`) and legacy scalar sends normalized to a
    * burst-of-1. Strict GATE -> EXECUTE -> REACT.
    */
@@ -113,7 +108,7 @@ export class GiftHandler {
   ) {
     const user = sock.data.user;
 
-    // ── GATE ─────────────────────────────────────────────────
+    // GATE
     if (!sock.rooms.has(payload.roomId)) {
       return { success: false, error: Errors.NOT_IN_ROOM };
     }
@@ -125,7 +120,7 @@ export class GiftHandler {
       context,
     );
 
-    // GF-012 FIX (burst-native): self-gift is excluded per leg, silently —
+    // self-gift is excluded per leg, silently —
     // it is not a rejection unless it drains the burst to zero. self-gifting
     // 01: exclusion is now flag-gated via GIFT_ALLOW_SELF_SEND (default off,
     // no behaviour change).
@@ -134,18 +129,17 @@ export class GiftHandler {
     }
 
     // Rate limit check — per-event, not per-leg.
-    // GF-009 FIX: Use shared context.rateLimiter instead of duplicate instance
+    // Use shared context.rateLimiter instead of duplicate instance
     const allowed = await context.rateLimiter.isAllowed(
       `gift:${user.id}`,
       config.GIFT_RATE_LIMIT,
       config.GIFT_RATE_WINDOW,
     );
     if (!allowed) {
-      // GF-010 FIX: Use shared error constant instead of plain string
       return { success: false, error: Errors.RATE_LIMITED };
     }
 
-    // ── EXECUTE ──────────────────────────────────────────────
+    // EXECUTE
 
     const transaction = {
       transaction_id: randomUUID(),
@@ -159,10 +153,10 @@ export class GiftHandler {
       batch_id: payload.batchId,
     };
 
-    // gift-authority-tick-fanout 09/12: catalog + policy mirror. `cost` is
+    // catalog + policy mirror. `cost` is
     // null when the catalog hasn't loaded or the gift is unknown. In `redis`
-    // mode (12) a policy hit REFUSES the tap before the room sees it; in
-    // `shadow` (11) it is only counted.
+    // mode a policy hit REFUSES the tap before the room sees it; in
+    // `shadow` it is only counted.
     const quantity = payload.quantity ?? 1;
     const catalogLoaded = hasCatalog();
     const cachedGift = catalogLoaded ? getGift(payload.giftId) : undefined;
@@ -238,17 +232,16 @@ export class GiftHandler {
     }
     const enqueuedByLedger = verdict.kind === "ok";
 
-    // ── REACT ────────────────────────────────────────────────
+    // REACT
 
     // Disconnect-log correlation counter (see AuthSocketData.giftSendCount).
     sock.data.giftSendCount = (sock.data.giftSendCount ?? 0) + 1;
-    // gift-authority-tick-fanout 01: rate counterpart, see giftActivityWindow.
+    // rate counterpart, see giftActivityWindow.
     sock.data.giftActivityWindow?.record(Date.now());
 
     this.broadcastReceived(sock, payload, user.id, acceptedRecipientIds, context, transaction.transaction_id);
 
-    // BL-001 FIX: Record room activity to prevent auto-close during active gifting
-    // GF-016 FIX: Log errors instead of silently swallowing
+    // Record room activity to prevent auto-close during active gifting
     context.autoCloseService.recordActivity(payload.roomId).catch((err) => {
       reactError(err, { roomId: payload.roomId }, "auto-close activity recording failed", { level: "debug" });
     });
@@ -281,7 +274,7 @@ export class GiftHandler {
   }
 
   /**
-   * ticket 12: refusal ack — sender only, the room never saw the tap. The
+   * refusal ack — sender only, the room never saw the tap. The
    * balance is the ledger's current spendable when readable (a refusal
    * must not leave the client guessing), omitted when the key is cold.
    */
@@ -310,7 +303,7 @@ export class GiftHandler {
 
   /**
    * GATE: drops unseated legs silently; also drops self-gift unless
-   * GIFT_ALLOW_SELF_SEND is on (self-gifting 01). Uses the same seat-state
+   * GIFT_ALLOW_SELF_SEND is on. Uses the same seat-state
    * source as the legacy single-recipient GF-017 check — a self-gift still
    * requires the sender to be seated.
    */
@@ -369,7 +362,7 @@ export class GiftHandler {
 
     if (legacy) {
       for (const recipientId of acceptedRecipientIds) {
-        // GF-008 FIX: Explicitly pick emitted fields instead of spreading payload
+        // Explicitly pick emitted fields instead of spreading payload
         emitToRoom(sock, payload.roomId, "gift:received", {
           senderId,
           roomId: payload.roomId,

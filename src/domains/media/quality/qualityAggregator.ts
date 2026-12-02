@@ -112,9 +112,9 @@ export interface QualitySample {
   readonly direction: QualityDirection;
   /** The SFU's own 0–10 quality score. */
   readonly score: number;
-  /** Ticket 03's log path only — NEVER a metric label. */
+  /** log path only — NEVER a metric label. */
   readonly roomId: string;
-  /** Ticket 03's log path only — NEVER a metric label. */
+  /** log path only — NEVER a metric label. */
   readonly userId: string;
 }
 
@@ -162,7 +162,7 @@ export interface QualityEvent {
 
 export interface QualityAggregate {
   readonly distributions: readonly QualityDistribution[];
-  /** Ticket 02. Empty until a statistics sweep has run at least once. */
+  /** Empty until a statistics sweep has run at least once. */
   readonly rtpDistributions: readonly RtpDistribution[];
   readonly events: readonly QualityEvent[];
 }
@@ -302,7 +302,6 @@ function finite(value: number | undefined): number | undefined {
     : undefined;
 }
 
-/** How each RTP metric is read off a sample. */
 const RTP_READERS: Readonly<
   Record<RtpMetric, (sample: RtpStatisticsSample) => number | undefined>
 > = {

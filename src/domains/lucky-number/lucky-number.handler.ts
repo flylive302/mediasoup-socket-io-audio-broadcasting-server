@@ -1,6 +1,5 @@
 /**
- * luckyNumber:start — Room owner/admin starts a Lucky Number round
- * (lucky-number/01, PRD `docs/issues/lucky-number/prd-lucky-number.md`).
+ * luckyNumber:start — Room owner/admin starts a Lucky Number round.
  *
  * GATE: feature flag, sender in room, owner/admin (verifyRoomManager), no
  *       live round, cooldown elapsed, ≥ MIN_SEATS occupied.
@@ -8,7 +7,7 @@
  *          broadcast `luckyNumber:started` to the room INCLUDING sender.
  * Timer (EXECUTE, deferred): `resolveRound` broadcasts `luckyNumber:result`
  *   and clears state — see lucky-number.resolve.ts.
- * Picks (lucky-number/02) live in lucky-number-pick.handler.ts.
+ * Picks live in lucky-number-pick.handler.ts.
  * REACT: none — nothing persisted, nothing buffered.
  */
 import type { Socket } from "socket.io";
@@ -41,12 +40,12 @@ export const luckyNumberStartHandler = createHandler(
       return { success: false, error: Errors.LUCKY_NUMBER_DISABLED };
     }
 
-    // GATE — sender must be a room participant
+    // GATE
     if (!socket.rooms.has(roomId)) {
       return { success: false, error: Errors.NOT_IN_ROOM };
     }
 
-    // GATE — owner or admin
+    // GATE
     const auth = await verifyRoomManager(roomId, userId, context);
     if (!auth.allowed) {
       return { success: false, error: auth.error };
@@ -58,12 +57,12 @@ export const luckyNumberStartHandler = createHandler(
       return { success: false, error: Errors.LUCKY_NUMBER_ROUND_LIVE };
     }
 
-    // GATE — cooldown since the last round
+    // GATE
     if (await isCoolingDown(context.redis, roomId)) {
       return { success: false, error: Errors.LUCKY_NUMBER_COOLDOWN };
     }
 
-    // GATE — enough seated players
+    // GATE
     const occupied = await context.seatRepository.countOccupiedSeats(roomId);
     if (occupied < config.LUCKY_NUMBER_MIN_SEATS) {
       return { success: false, error: Errors.LUCKY_NUMBER_NOT_ENOUGH_SEATS };

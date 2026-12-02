@@ -1,8 +1,7 @@
 /**
  * DM Typing Indicator — ephemeral client→MSAB→peer relay.
  *
- * dm-realtime-platform/04: migrates the typing indicator off the Reverb
- * client whisper. No persistence, no Laravel involvement — this is a pure
+ * No persistence, no Laravel involvement — this is a pure
  * transient signal for the whole lifecycle (GATE→EXECUTE; nothing to REACT
  * with, so REACT is a no-op).
  *

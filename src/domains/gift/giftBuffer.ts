@@ -47,7 +47,7 @@ const ATOMIC_LPOP_N_LUA = `
 `;
 
 /**
- * gift-authority-tick-fanout 04: CLAIM instead of pop. Atomically moves up to
+ * CLAIM instead of pop. Atomically moves up to
  * N items from the head of the pending list (KEYS[1]) to the tail of this
  * instance's in-flight list (KEYS[2]) and returns them. A gift is never held
  * only in process memory: until the backend confirms it, it lives in
@@ -64,7 +64,7 @@ const ATOMIC_CLAIM_N_LUA = `
 `;
 
 /**
- * gift-authority-tick-fanout 04: move EVERY item of KEYS[1] (in-flight) back
+ * move EVERY item of KEYS[1] (in-flight) back
  * to KEYS[2] (pending), preserving order, and return the count. Boot reclaim
  * and shutdown return path. Chunked so a huge list can't exceed Lua's unpack
  * limit.
@@ -85,13 +85,12 @@ interface BufferedGift extends GiftTransaction {
   retryCount?: number;
 }
 
-// GF-006 FIX: Cap dead-letter queue to prevent unbounded Redis memory growth.
+// Cap dead-letter queue to prevent unbounded Redis memory growth.
 // gift-authority-tick-fanout 04: raised 10 000 → 50 000. Trimming DESTROYS
 // gifts the room already rendered, so it is now a last resort that only fires
 // above the cap (and is logged); the 80 % high-water mark alerts first.
 export const DEAD_LETTER_MAX_LENGTH = 50_000;
 export const DEAD_LETTER_HIGH_WATER = Math.floor(DEAD_LETTER_MAX_LENGTH * 0.8);
-/** How often the dead-letter consumer runs (ticket 04). */
 export const DEAD_LETTER_CONSUMER_INTERVAL_MS = 30_000;
 /** Max parked gifts replayed per consumer tick — same bound as a flush. */
 const DEAD_LETTER_REPLAY_BATCH = MAX_BATCH_SIZE;
@@ -115,15 +114,15 @@ interface Partition {
 export class GiftBuffer {
   private readonly QUEUE_KEY = "gifts:pending";
   private readonly DEAD_LETTER_KEY = "gifts:dead_letter";
-  /** Per-instance claim list — see ATOMIC_CLAIM_N_LUA (ticket 04). */
+  /** Per-instance claim list — see ATOMIC_CLAIM_N_LUA. */
   private readonly INFLIGHT_KEY = `gifts:inflight:${config.INSTANCE_ID}`;
   private timer: NodeJS.Timeout | null = null;
   private deadLetterTimer: NodeJS.Timeout | null = null;
-  /** ticket 05: partitions currently flushed; grows/shrinks with the flag. */
+  /** partitions currently flushed; grows/shrinks with the flag. */
   private activePartitions = 1;
   private isReplaying = false;
   /**
-   * ticket 04: the dead-letter consumer only replays while the backend is
+   * the dead-letter consumer only replays while the backend is
    * known healthy — set by the most recent booking call's outcome. Starts
    * false so a boot into a dead backend never floods pending from the DLQ.
    */
@@ -135,7 +134,7 @@ export class GiftBuffer {
     private readonly io: SocketServer,
     private readonly logger: Logger,
     /**
-     * gift-backlog-and-lag 03: resolves a lucky entry's `sender_id` to its
+     * resolves a lucky entry's `sender_id` to its
      * live socket ids for the inline delivery path (`result.lucky[]`).
      */
     private readonly userSocketRepo: UserSocketRepository,
@@ -187,11 +186,11 @@ export class GiftBuffer {
   }
 
   /**
-   * ticket 04: move this instance's leftover in-flight gifts back to pending.
+   * move this instance's leftover in-flight gifts back to pending.
    * Returns the count (logged either way so a rollout can prove the path ran).
    */
   async reclaimInflight(): Promise<number> {
-    // ticket 05: every partition this instance could have used in a previous
+    // every partition this instance could have used in a previous
     // life (the flag may have been higher then) — cheap: one EVAL per key.
     let moved = 0;
     for (let p = 0; p < MAX_FLUSH_PARTITIONS; p++) {
@@ -212,7 +211,6 @@ export class GiftBuffer {
     return moved;
   }
 
-  /** Stop the batch processor and flush pending */
   async stop(): Promise<void> {
     await this.started;
     if (this.timer) {
@@ -225,7 +223,7 @@ export class GiftBuffer {
     }
     this.logger.info("Gift buffer stopping, flushing pending items...");
 
-    // F-39: a flush triggered by the last interval tick may still be in flight.
+    // a flush triggered by the last interval tick may still be in flight.
     // `flush()` early-returns while `isFlushing` is true, so a naive
     // `await this.flush()` here would be a no-op and shutdown would race the
     // in-flight Laravel HTTP / Redis re-queue against `redis.quit()`, dropping
@@ -234,7 +232,7 @@ export class GiftBuffer {
     await this.waitForIdle();
     await this.flushAll();
 
-    // ticket 04: anything still claimed (a flush that hit the idle deadline,
+    // anything still claimed (a flush that hit the idle deadline,
     // or a Redis error after the claim) goes back to pending so the NEXT
     // instance books it, instead of waiting for this instance's next boot.
     try {
@@ -264,7 +262,7 @@ export class GiftBuffer {
   }
 
   /**
-   * F-39: poll until no flush is in flight, capped so shutdown can never hang.
+   * poll until no flush is in flight, capped so shutdown can never hang.
    * The cap is generous relative to a single batch's Laravel round-trip.
    */
   private async waitForIdle(maxWaitMs = 10_000): Promise<void> {
@@ -308,8 +306,6 @@ export class GiftBuffer {
   async enqueue(gift: GiftTransaction): Promise<void> {
     await this.redis.rpush(this.queueKeyFor(gift.sender_id), JSON.stringify(gift));
   }
-
-  // ── ticket 05: partition plumbing ─────────────────────────────────────
 
   /** `gifts:pending` for partition 0, `gifts:pending:{p}` otherwise. */
   private queueKey(p: number): string {
@@ -384,7 +380,7 @@ export class GiftBuffer {
     part.isFlushing = true;
     const partition = String(part.index);
 
-    // ticket 04: raw claimed strings, kept so in-flight entries can be removed
+    // raw claimed strings, kept so in-flight entries can be removed
     // by exact value (LREM) once the backend confirmed, or returned to pending
     // on a Redis-layer error below.
     let claimed: string[] = [];
@@ -406,7 +402,7 @@ export class GiftBuffer {
       this.logger.warn({ err }, "Failed to sample gift queue depth");
     }
 
-    // ticket 04: atomically CLAIM up to MAX_BATCH_SIZE items — moved from
+    // atomically CLAIM up to MAX_BATCH_SIZE items — moved from
     // pending to this instance's in-flight list, not popped into memory.
     // Remaining items stay in pending for the next flush tick.
     const items = await this.redis.eval(
@@ -420,7 +416,6 @@ export class GiftBuffer {
     if (!items || items.length === 0) return;
     claimed = items;
 
-    // GF-003 FIX: Per-item JSON parsing with error handling
     // Corrupted entries go to dead-letter instead of poisoning the entire batch
     let transactions: BufferedGift[] = [];
     const rawByTransaction = new Map<string, string>();
@@ -467,8 +462,7 @@ export class GiftBuffer {
       }
     }
 
-    // GF-006 FIX: Report dead-letter queue size for alerting
-    // GF-014 FIX: Sample every 10th flush to reduce Redis RTT
+    // Sample every 10th flush to reduce Redis RTT
     if (part.flushCount % 10 === 0) {
       await this.sampleDeadLetterSize();
     }
@@ -488,13 +482,13 @@ export class GiftBuffer {
         (Date.now() - postStartedAt) / 1000,
       );
 
-      // ticket 04: the backend confirmed the whole batch (per-item outcomes
+      // the backend confirmed the whole batch (per-item outcomes
       // are inside `result`) — claims are released AFTER this try/catch so a
       // Redis error in the release reaches the outer handler, not the
       // per-item Laravel fallback.
       batchConfirmed = true;
 
-      // gift-batch-503 04: a RETRY row means Laravel stopped before opening
+      // a RETRY row means Laravel stopped before opening
       // that tap's group (time budget). Not terminal — re-queue the tap whole
       // and keep it out of the terminal handling below (no gift:error, no
       // ledger settle). Its claim is dropped in the same pipeline.
@@ -521,7 +515,7 @@ export class GiftBuffer {
         result = { ...result, failed: result.failed.filter((f) => !retryIds.has(f.transaction_id)) };
       }
 
-      // Handle failures - notify senders via Socket.IO. batchId lets the FE
+      // batchId lets the FE
       // key its per-burst refund (Laravel's failure rows don't carry it, so
       // map back through the local batch by transaction_id).
       const batchIdByTransaction = new Map(
@@ -531,21 +525,20 @@ export class GiftBuffer {
         if (failure.sender_socket_id) {
           this.io.to(failure.sender_socket_id).emit("gift:error", {
             transactionId: failure.transaction_id,
-            code: failure.code, // Error code per protocol
-            reason: failure.reason, // Error reason per protocol
+            code: failure.code,
+            reason: failure.reason,
             batchId: batchIdByTransaction.get(failure.transaction_id),
           });
         }
         metrics.giftsProcessed.inc({ status: "failed" });
       }
 
-      // Count successes (batch increment instead of loop)
       const successCount = transactions.length - result.failed.length;
       if (successCount > 0) {
         metrics.giftsProcessed.inc({ status: "success" }, successCount);
       }
 
-      // REACT — Epic B ticket 06: push the authoritative post-commit sender
+      // REACT — push the authoritative post-commit sender
       // balance straight from the batch response, so a lucky cashback shows
       // the moment the batch commits instead of waiting on Laravel's queued
       // realtime bridge. Same payload shape as the bridge's `balance.updated`.
@@ -576,13 +569,13 @@ export class GiftBuffer {
       let deferred = 0;
 
       for (const gift of transactions) {
-        // ticket 04: every branch below either books, dead-letters or
+        // every branch below either books, dead-letters or
         // re-queues this gift — all three release its claim in the same
         // pipeline so the in-flight list never carries a settled item.
         const raw = rawByTransaction.get(gift.transaction_id);
         if (raw !== undefined) pipeline.lrem(part.inflightKey, 1, raw);
 
-        // gift-batch-503 04: bounded fallback. Past the budget, the rest go
+        // bounded fallback. Past the budget, the rest go
         // back to pending untouched (same retryCount — they were never
         // tried) so this partition's next tick runs on time.
         if (Date.now() >= fallbackDeadline) {
@@ -591,12 +584,10 @@ export class GiftBuffer {
           continue;
         }
 
-        // Try sending as individual 1-item batch
         try {
           const result = await this.laravelClient.processGiftBatch([gift]);
           this.lastBookingOk = true;
 
-          // Handle individual failures from Laravel response
           if (result.failed.length > 0) {
             const fail = result.failed[0];
             if (fail && gift.sender_socket_id) {
@@ -644,7 +635,7 @@ export class GiftBuffer {
       );
     }
     } catch (err) {
-      // ticket 04: a Redis-layer error anywhere in the flush (claim parsing,
+      // a Redis-layer error anywhere in the flush (claim parsing,
       // pipeline exec, release) — the claimed batch goes back to pending so
       // it is booked by the next tick instead of sitting in in-flight until
       // this instance's next boot. Best effort: if Redis is down the items
@@ -695,7 +686,7 @@ export class GiftBuffer {
     return false;
   }
 
-  /** ticket 04: LREM each confirmed raw entry from the in-flight list. */
+  /** LREM each confirmed raw entry from the in-flight list. */
   private async releaseInflight(part: Partition, raws: Array<string | undefined>): Promise<void> {
     const pipeline = this.redis.pipeline();
     let any = false;
@@ -707,7 +698,7 @@ export class GiftBuffer {
     if (any) await pipeline.exec();
   }
 
-  /** ticket 04: put claimed raws back on pending and drop their claims. */
+  /** put claimed raws back on pending and drop their claims. */
   private async returnToPending(part: Partition, raws: string[]): Promise<void> {
     try {
       const pipeline = this.redis.pipeline();
@@ -725,7 +716,7 @@ export class GiftBuffer {
   }
 
   /**
-   * ticket 04: DLQ size → gauge; error-log + metric above the 80 % high-water
+   * DLQ size → gauge; error-log + metric above the 80 % high-water
    * mark; trim ONLY above the cap, and log exactly how many were destroyed.
    */
   private async sampleDeadLetterSize(): Promise<void> {
@@ -750,7 +741,7 @@ export class GiftBuffer {
   }
 
   /**
-   * ticket 04: dead-letter consumer. While the last booking call succeeded,
+   * dead-letter consumer. While the last booking call succeeded,
    * replay parked gifts younger than GIFT_PENDING_TTL_MS (runtime flag) back
    * to pending with a fresh retry budget; older ones are dropped with a
    * metric + warn carrying the transaction id. Never runs concurrently with
@@ -819,7 +810,7 @@ export class GiftBuffer {
    * Absent `processed` (older Laravel) is a silent no-op.
    */
   /**
-   * REACT (fire-and-forget): ticket 11 — per sender, release every
+   * REACT (fire-and-forget): per sender, release every
    * reservation this response settled (booked AND failed ids are terminal;
    * re-queued/dead-lettered ones are not in `transactions` here) and apply
    * the newest `processed[].balance` snapshot for that sender. No-op while
@@ -837,13 +828,13 @@ export class GiftBuffer {
         ids.push(t.transaction_id);
         settledBySender.set(t.sender_id, ids);
       }
-      // ticket 19: usable snapshots only (top-level `version`), from booked
+      // usable snapshots only (top-level `version`), from booked
       // AND refused groups — a sender in the map needs no refresh.
       const snapshotBySender = batchSnapshotsBySender(result);
       const enforcing = balanceAuthorityEnforcing();
       if (!enforcing) this.emitSenderBalances(result, transactions);
       if (enforcing) {
-        // ticket 12: a tap the ledger accepted but the backend refused was
+        // a tap the ledger accepted but the backend refused was
         // shown to the room unpaid — count it; the reconcile above refunds.
         for (const f of result.failed) metrics.giftShownUnpaidTotal.inc({ code: String(f.code) });
       }
@@ -856,9 +847,9 @@ export class GiftBuffer {
           void p.then((ledger) => this.emitSenderBalances(result, transactions, senderId, ledger));
         }
         if (staleSenders.has(senderId)) {
-          // ticket 18: the backend refused a tap this ledger accepted, and the
+          // the backend refused a tap this ledger accepted, and the
           // response carries no usable snapshot for this sender (an older
-          // backend without `refused_senders`, ticket 19) — so the reconcile
+          // backend without `refused_senders`) — so the reconcile
           // above released the holds onto a `db` we now KNOW is too high. Left
           // alone, every following tap of the combo passes the gate and is
           // refused again (the shown-unpaid loop). Re-read the truth once the
@@ -875,7 +866,7 @@ export class GiftBuffer {
   }
 
   /**
-   * REACT (fire-and-forget) — gift-backlog-and-lag 03: `GIFT_LUCKY_INLINE`.
+   * REACT (fire-and-forget) — `GIFT_LUCKY_INLINE`.
    * When Laravel inlined the lucky draw outcome in the batch response, emit
    * it straight to the sender's sockets (and, for a win, fold the room-wide
    * announcement into the room ticker / direct emit via the shared
@@ -942,7 +933,7 @@ export class GiftBuffer {
       target = target.to(socketIds[i]!);
     }
     target.emit(event, entry.sender);
-    // gift-cashback-latency 01: tap → sender-sees-result, `result` only (a
+    // tap → sender-sees-result, `result` only (a
     // no-draw is not a result the sender is waiting to see). Never throws.
     if (entry.kind === "result") observeLuckyResultLatency("inline", entry.sender);
   }
@@ -975,7 +966,7 @@ export class GiftBuffer {
         );
         if (!source?.sender_socket_id) continue;
 
-        // ticket 12: redis mode rewrites coins → spendable (+ seq).
+        // redis mode rewrites coins → spendable (+ seq).
         this.io
           .to(source.sender_socket_id)
           .emit("balance.updated", rewriteBalancePush({ ...entry.balance, version: entry.version }, ledger));
@@ -1019,9 +1010,9 @@ export class GiftBuffer {
 const BALANCE_SUSPECT_FAILURE_CODES: ReadonlySet<number> = new Set([4002, 5000]);
 
 /**
- * GATE (pure) — ticket 18: senders whose taps the backend refused with a
+ * GATE (pure) — senders whose taps the backend refused with a
  * balance-suspect code AND for whom the same response carries no usable
- * snapshot — neither in `processed[]` nor (ticket 19) in `refused_senders[]`
+ * snapshot — neither in `processed[]` nor in `refused_senders[]`
  * (a snapshot already resets `db` to the truth in the same reconcile).
  */
 export function sendersNeedingRefresh(

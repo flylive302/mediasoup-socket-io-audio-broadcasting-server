@@ -45,7 +45,7 @@ export function runQualitySamplingTick(): QualityAggregate {
   publishQualityDistributions(aggregate.distributions);
   publishRtpDistributions(aggregate.rtpDistributions);
 
-  // REACT (ticket 03) — the complaint path. Writes logs only, never metrics,
+  // REACT — the complaint path. Writes logs only, never metrics,
   // and is wrapped because a REACT failure must not cost the fleet its
   // percentiles: the gauges above are already set by this point.
   try {

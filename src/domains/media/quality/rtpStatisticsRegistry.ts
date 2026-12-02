@@ -19,7 +19,6 @@ import type { RtpStatisticsSample } from "./qualityAggregator.js";
 export class RtpStatisticsRegistry {
   private samples: readonly RtpStatisticsSample[] = [];
 
-  /** Replace everything with one sweep's results. */
   replace(samples: readonly RtpStatisticsSample[]): void {
     this.samples = [...samples];
   }

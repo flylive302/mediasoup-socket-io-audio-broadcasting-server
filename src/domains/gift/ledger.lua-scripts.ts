@@ -16,7 +16,7 @@
  * non-integer cost, and the scripts refuse a non-integer ARGV with an error
  * rather than rounding.
  *
- * ── Invariant proof (prose) ───────────────────────────────────────────────
+ * Invariant proof (prose)
  *
  * 1. No overspend. DEBIT reads db and pend, checks `db − pend ≥ cost`, and
  *    writes the reservation in the SAME script. Redis executes scripts
