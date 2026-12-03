@@ -57,7 +57,7 @@ export interface AuthSocketData {
    * Correlation identifier supplied at the socket handshake, or minted by
    * `authMiddleware` (via `resolveCorrelationId`) when none was supplied or the
    * supplied value failed validation. Always set once authentication succeeds.
-   * `createHandler`/`createSimpleHandler` read it and bind it as the
+   * `createHandler` reads it and binds it as the
    * ambient identifier for every invocation on this socket.
    */
   correlationId?: string;

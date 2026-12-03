@@ -206,7 +206,7 @@ export async function initializeSocket(
   io.on("connection", (socket) => {
     const userId = socket.data.user?.id;
     // the handshake-adopted (or minted) correlation id — logged explicitly
-    // here because this line runs outside any createHandler/createSimpleHandler
+    // here because this line runs outside any createHandler
     // invocation, so the logger's correlation mixin has no ambient context to draw on yet.
     const correlationId = socket.data.correlationId;
 

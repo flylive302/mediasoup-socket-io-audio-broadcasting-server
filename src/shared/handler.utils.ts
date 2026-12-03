@@ -70,7 +70,11 @@ export function createHandler<TPayload>(
   handler: HandlerFn<TPayload>,
 ) {
   return (socket: Socket, context: AppContext) => {
-    return async (rawPayload: unknown, callback?: SocketCallback) => {
+    return async (rawPayload: unknown, callback?: unknown) => {
+      // Every emit argument is client-supplied; calling a non-function ack would reject this listener.
+      const ack =
+        typeof callback === "function" ? (callback as SocketCallback) : undefined;
+
       // Bind one identifier to this invocation and everything it awaits. The logger's mixin reads
       // it, so the log objects below never mention it.
       //
@@ -125,7 +129,7 @@ export function createHandler<TPayload>(
             });
           }
 
-          callback?.({ success: false, error: Errors.INVALID_PAYLOAD });
+          ack?.({ success: false, error: Errors.INVALID_PAYLOAD });
           return;
         }
 
@@ -144,7 +148,7 @@ export function createHandler<TPayload>(
             "Handler completed",
           );
 
-          callback?.(result);
+          ack?.(result);
         } catch (err) {
           const durationMs = Date.now() - startTime;
           recordEvent(eventName, "error", startTime);
@@ -169,64 +173,7 @@ export function createHandler<TPayload>(
             Sentry.captureException(err);
           });
 
-          callback?.({ success: false, error: Errors.INTERNAL_ERROR });
-        }
-      });
-    };
-  };
-}
-
-/**
- * Create a handler without validation (for events with no payload)
- */
-export function createSimpleHandler(
-  eventName: string,
-  handler: (socket: Socket, context: AppContext) => Promise<HandlerResult>,
-) {
-  return (socket: Socket, context: AppContext) => {
-    return async (callback?: SocketCallback) => {
-      await withCorrelation(socket.data.correlationId, async () => {
-        const startTime = Date.now();
-        const userId = socket.data.user?.id;
-
-        try {
-          const result = await handler(socket, context);
-
-          const durationMs = Date.now() - startTime;
-          recordEvent(eventName, result.success ? "ok" : "fail", startTime);
-          logger.debug(
-            {
-              event: eventName,
-              userId,
-              success: result.success,
-              durationMs,
-            },
-            "Handler completed",
-          );
-
-          callback?.(result);
-        } catch (err) {
-          const durationMs = Date.now() - startTime;
-          recordEvent(eventName, "error", startTime);
-          logger.error(
-            {
-              err,
-              event: eventName,
-              userId,
-              durationMs,
-            },
-            "Handler exception",
-          );
-
-          Sentry.withScope((scope) => {
-            if (userId !== undefined) scope.setUser({ id: String(userId) });
-            scope.setTags({ stage: "execute", event: eventName });
-            scope.setTag("correlation_id", currentCorrelationId());
-            scope.setExtras({ durationMs });
-            Sentry.captureException(err);
-          });
-
-          callback?.({ success: false, error: Errors.INTERNAL_ERROR });
+          ack?.({ success: false, error: Errors.INTERNAL_ERROR });
         }
       });
     };
