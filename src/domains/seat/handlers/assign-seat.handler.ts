@@ -1,5 +1,6 @@
 import { seatAssignSchema } from "@src/socket/schemas.js";
 import { createHandler } from "@src/shared/handler.utils.js";
+import { refuseUnlessInRoom } from "@src/domains/seat/seat.room-gate.js";
 import { broadcastToRoom } from "@src/shared/room-emit.js";
 import { verifyRoomOwner } from "@src/domains/seat/seat.owner.js";
 import { config } from "@src/config/index.js";
@@ -11,6 +12,10 @@ export const assignSeatHandler = createHandler(
   async (payload, socket, context) => {
     const userId = String(socket.data.user.id);
     const { roomId, userId: targetUserId, seatIndex } = payload;
+
+    // GATE
+    const notInRoom = refuseUnlessInRoom(socket, roomId, "seat:assign");
+    if (notInRoom) return notInRoom;
 
     const ownership = await verifyRoomOwner(roomId, userId, context);
     if (!ownership.allowed) {

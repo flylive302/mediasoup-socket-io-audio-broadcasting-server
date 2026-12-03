@@ -15,6 +15,7 @@ vi.mock("@src/infrastructure/metrics.js", () => ({
   metrics: {
     eventsTotal: { inc: vi.fn() },
     eventLatency: { observe: vi.fn() },
+    seatRoomGateRejections: { inc: vi.fn() },
   },
 }));
 

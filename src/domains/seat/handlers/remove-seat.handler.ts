@@ -1,5 +1,6 @@
 import { seatRemoveSchema } from "@src/socket/schemas.js";
 import { createHandler } from "@src/shared/handler.utils.js";
+import { refuseUnlessInRoom } from "@src/domains/seat/seat.room-gate.js";
 import { emitToRoom } from "@src/shared/room-emit.js";
 import { verifyRoomOwner } from "@src/domains/seat/seat.owner.js";
 import { isVipAntiKickProtected } from "@src/domains/seat/vip.guard.js";
@@ -13,6 +14,10 @@ export const removeSeatHandler = createHandler(
   async (payload, socket, context) => {
     const requesterId = String(socket.data.user.id);
     const { roomId, userId: targetUserId } = payload;
+
+    // GATE
+    const notInRoom = refuseUnlessInRoom(socket, roomId, "seat:remove");
+    if (notInRoom) return notInRoom;
 
     const ownership = await verifyRoomOwner(roomId, requesterId, context);
     if (!ownership.allowed) {

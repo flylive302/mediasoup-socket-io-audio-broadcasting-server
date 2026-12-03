@@ -67,7 +67,7 @@ function makeContext(opts: {
   };
 }
 
-const socket = { data: { user: { id: 42 } }, nsp: {} } as any;
+const socket = { data: { user: { id: 42 } }, rooms: new Set(["room-1"]), nsp: {} } as any;
 
 describe("takeSeat stale-count heal (room-battery-perf/05)", () => {
   beforeEach(() => {

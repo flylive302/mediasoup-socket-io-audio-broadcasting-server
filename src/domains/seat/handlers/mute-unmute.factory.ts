@@ -1,5 +1,6 @@
 import { seatMuteSchema } from "@src/socket/schemas.js";
 import { createHandler } from "@src/shared/handler.utils.js";
+import { refuseUnlessInRoom } from "@src/domains/seat/seat.room-gate.js";
 import { verifyRoomModerationTarget } from "@src/domains/seat/seat.owner.js";
 import { isVipAntiMuteProtected } from "@src/domains/seat/vip.guard.js";
 import { logger } from "@src/infrastructure/logger.js";
@@ -22,6 +23,10 @@ export function createMuteHandler(config: MuteConfig) {
     async (payload, socket, context) => {
       const userId = String(socket.data.user.id);
       const { roomId, userId: targetUserId } = payload;
+
+      // GATE
+      const notInRoom = refuseUnlessInRoom(socket, roomId, config.event);
+      if (notInRoom) return notInRoom;
 
       // Mute has a victim, so it is rank-gated, not just staff-gated: an admin
       // may silence plain members but never the owner or a peer admin. Self-mute

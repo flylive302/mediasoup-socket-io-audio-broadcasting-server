@@ -9,6 +9,7 @@
  */
 import { seatReactionSchema } from "@src/socket/schemas.js";
 import { createHandler } from "@src/shared/handler.utils.js";
+import { refuseUnlessInRoom } from "@src/domains/seat/seat.room-gate.js";
 import { broadcastToRoom } from "@src/shared/room-emit.js";
 import { config } from "@src/config/index.js";
 import { logger } from "@src/infrastructure/logger.js";
@@ -22,9 +23,8 @@ export const seatReactionHandler = createHandler(
     const { roomId, code } = payload;
 
     // GATE
-    if (!socket.rooms.has(roomId)) {
-      return { success: false, error: Errors.NOT_IN_ROOM };
-    }
+    const notInRoom = refuseUnlessInRoom(socket, roomId, "seat:reaction");
+    if (notInRoom) return notInRoom;
 
     // GATE
     const seatIndex = await context.seatRepository.getUserSeat(roomId, userId);

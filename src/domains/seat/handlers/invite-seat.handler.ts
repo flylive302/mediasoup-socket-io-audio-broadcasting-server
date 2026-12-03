@@ -1,5 +1,6 @@
 import { seatInviteSchema } from "@src/socket/schemas.js";
 import { createHandler } from "@src/shared/handler.utils.js";
+import { refuseUnlessInRoom } from "@src/domains/seat/seat.room-gate.js";
 import { verifyRoomManager } from "@src/domains/seat/seat.owner.js";
 import { logger } from "@src/infrastructure/logger.js";
 import { Errors } from "@src/shared/errors.js";
@@ -14,6 +15,10 @@ export const inviteSeatHandler = createHandler(
   async (payload, socket, context) => {
     const userId = String(socket.data.user.id);
     const { roomId, userId: targetUserId, seatIndex } = payload;
+
+    // GATE
+    const notInRoom = refuseUnlessInRoom(socket, roomId, "seat:invite");
+    if (notInRoom) return notInRoom;
 
     if (String(targetUserId) === userId) {
       return { success: false, error: Errors.CANNOT_INVITE_SELF };

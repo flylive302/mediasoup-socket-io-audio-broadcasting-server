@@ -66,7 +66,7 @@ function makeContext(opts: { micProducer?: any; musicProducer?: any } = {}) {
     cascadeRelay: null,
     broadcastController: { onSpeakerChange: vi.fn() },
   };
-  const socket = { data: { user: { id: 99 } }, nsp: {} };
+  const socket = { data: { user: { id: 99 } }, rooms: new Set(["room-1"]), nsp: {} };
   return { micProducer, musicProducer, context, socket };
 }
 

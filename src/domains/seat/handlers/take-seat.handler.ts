@@ -1,5 +1,6 @@
 import { seatTakeSchema } from "@src/socket/schemas.js";
 import { createHandler } from "@src/shared/handler.utils.js";
+import { refuseUnlessInRoom } from "@src/domains/seat/seat.room-gate.js";
 import { emitToRoom } from "@src/shared/room-emit.js";
 import { fetchSocketsSafe } from "@src/shared/fetch-sockets-safe.js";
 import { Errors } from "@src/shared/errors.js";
@@ -14,6 +15,10 @@ export const takeSeatHandler = createHandler(
   async (payload, socket, context) => {
     const userId = String(socket.data.user.id);
     const { roomId, seatIndex } = payload;
+
+    // GATE
+    const notInRoom = refuseUnlessInRoom(socket, roomId, "seat:take");
+    if (notInRoom) return notInRoom;
 
     const roomState = await context.roomManager.state.get(roomId);
     let seatCount = roomState?.seatCount ?? config.DEFAULT_SEAT_COUNT;

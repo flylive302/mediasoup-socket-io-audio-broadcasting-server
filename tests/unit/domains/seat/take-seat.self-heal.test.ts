@@ -45,7 +45,7 @@ function makeContext(opts: {
   };
 }
 
-const socket = { data: { user: { id: 42 } }, nsp: {} };
+const socket = { data: { user: { id: 42 } }, rooms: new Set(["room-1"]), nsp: {} };
 
 const occupantUser = {
   id: 7,

@@ -1,5 +1,6 @@
 import { seatLockSchema } from "@src/socket/schemas.js";
 import { createHandler } from "@src/shared/handler.utils.js";
+import { refuseUnlessInRoom } from "@src/domains/seat/seat.room-gate.js";
 import {
   verifyRoomManager,
   verifyRoomModerationTarget,
@@ -16,6 +17,10 @@ export const lockSeatHandler = createHandler(
   async (payload, socket, context) => {
     const userId = String(socket.data.user.id);
     const { roomId, seatIndex } = payload;
+
+    // GATE
+    const notInRoom = refuseUnlessInRoom(socket, roomId, "seat:lock");
+    if (notInRoom) return notInRoom;
 
     // Locking an OCCUPIED seat evicts whoever sits on it, so in that case lock
     // is a targeted action and a back door around remove-seat (owner-only):

@@ -99,6 +99,7 @@ function makeContext(
   };
   const socket = {
     data: { user: { id: 99 } },
+    rooms: new Set(["room-1"]),
     nsp: {},
   };
   return { producer, kickedClient, context, socket, redis, io };
@@ -152,7 +153,7 @@ describe("seat:lock — producer ownership (F-45)", () => {
       redis,
       io,
     };
-    const socket = { data: { user: { id: 99 } }, nsp: {} };
+    const socket = { data: { user: { id: 99 } }, rooms: new Set(["room-1"]), nsp: {} };
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const fn = lockSeatHandler(socket as any, context as any);

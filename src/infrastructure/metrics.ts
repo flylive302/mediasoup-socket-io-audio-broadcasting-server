@@ -446,6 +446,16 @@ export const metrics = {
     registers: [metricsRegistry],
   }),
 
+  // Unlike the media gate the floor is NOT zero: a seat tap in the reconnect
+  // window (socket back, room:join ack not yet landed) is refused by design and
+  // costs no seat. Watch for a sustained rise per event, not any non-zero value.
+  seatRoomGateRejections: new Counter({
+    name: "flylive_seat_room_gate_rejections_total",
+    help: "Seat actions rejected because the socket has not joined the room",
+    labelNames: ["event"] as const,
+    registers: [metricsRegistry],
+  }),
+
   // the in-process global per-socket event budget
   // (src/infrastructure/socketEventBudget.ts) rejected an event. Steady
   // state should be ~zero — every real client stays inside the configured

@@ -1,5 +1,6 @@
 import { seatInviteActionSchema } from "@src/socket/schemas.js";
 import { createHandler } from "@src/shared/handler.utils.js";
+import { refuseUnlessInRoom } from "@src/domains/seat/seat.room-gate.js";
 import { config } from "@src/config/index.js";
 import { logger } from "@src/infrastructure/logger.js";
 import { Errors } from "@src/shared/errors.js";
@@ -13,6 +14,10 @@ export const inviteAcceptHandler = createHandler(
     const userId = String(socket.data.user.id);
     const { roomId } = payload;
     let { seatIndex } = payload;
+
+    // GATE
+    const notInRoom = refuseUnlessInRoom(socket, roomId, "seat:invite:accept");
+    if (notInRoom) return notInRoom;
 
     let invite;
     if (seatIndex !== undefined) {
@@ -93,6 +98,10 @@ export const inviteDeclineHandler = createHandler(
     const userId = String(socket.data.user.id);
     const { roomId } = payload;
     let { seatIndex } = payload;
+
+    // GATE
+    const notInRoom = refuseUnlessInRoom(socket, roomId, "seat:invite:decline");
+    if (notInRoom) return notInRoom;
 
     let invite;
     if (seatIndex !== undefined) {
