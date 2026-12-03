@@ -135,7 +135,7 @@ export const audioConsumeSchema = z.object({
 
 export const joinRoomSchema = z.object({
   roomId: roomIdSchema,
-  ownerId: z.number().optional(), // Owner ID sent from frontend to verify ownership
+  ownerId: z.number().optional(), // Accepted and ignored: the owner comes from Laravel only
   // Per-room seat count from frontend (defaults to 15 for backward compat).
   // room-seat-caps: bound sourced from config.MAX_SEAT_COUNT (Laravel-authoritative 5–30).
   seatCount: z.number().int().min(1).max(config.MAX_SEAT_COUNT).default(15),

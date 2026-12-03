@@ -7,6 +7,6 @@ export type {
   SeatActionResult,
 } from "./seat.types.js";
 
-export { setRoomOwner, clearRoomOwner, verifyRoomOwner } from "./seat.owner.js";
+export { clearRoomOwner, verifyRoomOwner } from "./seat.owner.js";
 
 export { SeatRepository } from "./seat.repository.js";

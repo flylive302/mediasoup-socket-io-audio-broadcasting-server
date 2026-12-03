@@ -6,7 +6,6 @@ import { joinRoomSchema } from "@src/socket/schemas.js";
 import { config } from "@src/config/index.js";
 import { logger } from "@src/infrastructure/logger.js";
 import { reactError } from "@src/shared/react-error.js";
-import { setRoomOwner } from "@src/domains/seat/index.js";
 import { emitToRoom } from "@src/shared/room-emit.js";
 import { getMusicPlayerState } from "@src/domains/audio-player/index.js";
 import { ActiveAppSlidesRepository } from "@src/domains/slide/index.js";
@@ -231,7 +230,7 @@ async function processJoin(
   socket: Socket,
   context: AppContext,
 ) {
-  const { roomId, ownerId } = payload;
+  const { roomId } = payload;
   const requestedSeatCount = payload.seatCount ?? config.DEFAULT_SEAT_COUNT;
   const {
     io,
@@ -273,10 +272,6 @@ async function processJoin(
   // NOTE: rtpCapabilities is captured AFTER the edge snapshot block — the
   // realtime-20 recovery may swap `cluster` (detach stale edge → re-resolve as
   // origin), and the response must carry the FINAL cluster's router caps.
-
-  if (ownerId) {
-    setRoomOwner(roomId, String(ownerId));
-  }
 
   // if this socket is still a member of a DIFFERENT room (room switch
   // without an explicit room:leave), tear that prior room down first —

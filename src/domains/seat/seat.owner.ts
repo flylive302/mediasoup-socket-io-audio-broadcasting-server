@@ -3,23 +3,12 @@ import { logger } from "@src/infrastructure/logger.js";
 import { Errors } from "@src/shared/errors.js";
 
 const OWNER_CACHE_TTL_MS = 30_000;
-const OWNER_BOOTSTRAP_TTL_MS = 300_000; // 5 minutes — for owners set at room creation
 const OWNER_FETCH_TIMEOUT_MS = 5_000;
 
 const roomOwnerCache = new Map<
   string,
   { ownerId: string; expiresAt: number }
 >();
-
-/**
- * Set room owner (called when room is created to avoid Laravel API dependency)
- */
-export function setRoomOwner(roomId: string, ownerId: string): void {
-  roomOwnerCache.set(roomId, {
-    ownerId,
-    expiresAt: Date.now() + OWNER_BOOTSTRAP_TTL_MS,
-  });
-}
 
 export function clearRoomOwner(roomId: string): void {
   roomOwnerCache.delete(roomId);

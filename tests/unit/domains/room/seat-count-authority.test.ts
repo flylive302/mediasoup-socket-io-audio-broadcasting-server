@@ -44,7 +44,6 @@ vi.mock("@src/config/index.js", () => ({
 }));
 
 vi.mock("@src/shared/room-emit.js", () => ({ emitToRoom: vi.fn() }));
-vi.mock("@src/domains/seat/index.js", () => ({ setRoomOwner: vi.fn() }));
 vi.mock("@src/domains/audio-player/index.js", () => ({
   getMusicPlayerState: vi.fn().mockResolvedValue(null),
 }));

@@ -41,10 +41,6 @@ vi.mock("@src/shared/room-emit.js", () => ({
   emitToRoom: (...args: unknown[]) => emitToRoomMock(...args),
 }));
 
-vi.mock("@src/domains/seat/index.js", () => ({
-  setRoomOwner: vi.fn(),
-}));
-
 vi.mock("@src/domains/audio-player/index.js", () => ({
   getMusicPlayerState: vi.fn().mockResolvedValue(null),
 }));
@@ -220,6 +216,17 @@ describe("joinRoomHandler", () => {
       expect(cb).toHaveBeenCalledWith(
         expect.objectContaining({ success: true }),
       );
+    });
+  });
+
+  describe("ownerId in the payload", () => {
+    // The live app still sends ownerId on every join; refusing it would lock everyone out.
+    it("still accepts a join that carries ownerId", async () => {
+      const cb = vi.fn();
+
+      await handler({ roomId: "room-1", ownerId: 999 }, cb);
+
+      expect(cb).toHaveBeenCalledWith(expect.objectContaining({ success: true }));
     });
   });
 
