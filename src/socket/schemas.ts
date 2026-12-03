@@ -260,6 +260,22 @@ export const getUserRoomSchema = z.object({
   userId: z.number(),
 });
 
+// Laravel stores XP as decimal(15,4) and sends it via the `decimal:4` cast
+// ("1234.0000"); the JWT sends whole numbers. 15 integer digits = the column's
+// 11 plus headroom for a widening.
+const XP_STRING = /^\d{1,15}(\.\d{1,4})?$/;
+// Laravel `UpdateUserProfileRequest`: gender in:1,2,3,4.
+const GENDER_MIN = 1;
+const GENDER_MAX = 4;
+
+// `.catch` alone leaves the key present as `undefined`, and the profile merge
+// would then erase the stored value — so dropped keys are removed outright.
+function withoutDroppedFields<T extends Record<string, unknown>>(profile: T): T {
+  return Object.fromEntries(
+    Object.entries(profile).filter(([, value]) => value !== undefined),
+  ) as T;
+}
+
 /**
  * Schema for user:profileSync — frontend pushes updated profile fields
  * directly through the socket for immediate room propagation.
@@ -277,6 +293,10 @@ export const getUserRoomSchema = z.object({
  * silently reject profile syncs for any existing user who set a longer
  * signature through those paths. 255 is the loosest real bound, so it is the
  * safe one for a gate that only rejects.
+ *
+ * `vip_level` is stripped here, not in the shared `syncUserProfileInMemory` (the trusted
+ * relay sends it too): VIP protection comes only from the JWT and `vip.updated`.
+ * Bad XP is dropped, not fatal: it rides on every `balance.updated` echo.
  */
 export const profileSyncSchema = z.object({
   profile: z.object({
@@ -291,16 +311,15 @@ export const profileSyncSchema = z.object({
     data_card_id: z.number().nullable().optional(),
     mice_wave_id: z.number().nullable().optional(),
     slides_id: z.number().nullable().optional(),
-    gender: z.union([z.string(), z.number()]).optional(),
-    vip_level: z.number().optional(),
-    wealth_xp: z.string().optional(),
-    charm_xp: z.string().optional(),
+    gender: z.number().int().min(GENDER_MIN).max(GENDER_MAX).optional().catch(undefined),
+    wealth_xp: z.string().regex(XP_STRING).optional().catch(undefined),
+    charm_xp: z.string().regex(XP_STRING).optional().catch(undefined),
     equipped_badges: z.array(z.object({
       slot_position: z.number().int(),
       badge_id: z.number().int(),
       image_url: z.string().max(2048).nullable(),
     })).optional(),
-  }),
+  }).transform(withoutDroppedFields),
 });
 
 export const audioPlayerPlaySchema = z.object({

@@ -45,6 +45,10 @@ const profileSyncHandler = createHandler(
     }
 
     const { profile } = payload;
+    // Every field may have been dropped by the schema; nothing to tell the room.
+    if (Object.keys(profile).length === 0) {
+      return { success: true };
+    }
 
     const affectedRooms = await syncUserProfileInMemory(
       io,

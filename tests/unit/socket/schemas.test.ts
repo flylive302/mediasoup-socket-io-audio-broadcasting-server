@@ -198,3 +198,54 @@ describe("Profile sync schema — string bounds (platform-security 04)", () => {
     expect(result.success).toBe(true);
   });
 });
+
+describe("Profile sync schema — XP and gender are dropped, never fatal", () => {
+  function parsedProfile(fields: Record<string, unknown>) {
+    const result = profileSyncSchema.safeParse({ profile: { name: "Ada", ...fields } });
+    expect(result.success).toBe(true);
+    return result.success ? result.data.profile : {};
+  }
+
+  it.each([
+    ["a whole number (JWT form)", "1234"],
+    ["Laravel's decimal:4 form", "1234.0000"],
+    ["15 integer digits", "9".repeat(15)],
+    ["15 integer digits with 4 decimals", `${"9".repeat(15)}.9999`],
+  ])("keeps XP sent as %s", (_label, xp) => {
+    expect(parsedProfile({ wealth_xp: xp, charm_xp: xp })).toEqual({
+      name: "Ada",
+      wealth_xp: xp,
+      charm_xp: xp,
+    });
+  });
+
+  it.each([
+    ["16 integer digits", "9".repeat(16)],
+    ["5 decimals", "1.00000"],
+    ["negative", "-5"],
+    ["empty", ""],
+    ["exponent", "1e9"],
+    ["a number, not a string", 1234],
+    ["text", "lots-of-xp"],
+  ])("drops XP that is %s and keeps the rest", (_label, xp) => {
+    const profile = parsedProfile({ wealth_xp: xp, charm_xp: "5" });
+    expect(profile).toEqual({ name: "Ada", charm_xp: "5" });
+    expect(profile).not.toHaveProperty("wealth_xp");
+  });
+
+  it("strips a client-sent vip_level", () => {
+    expect(parsedProfile({ vip_level: 9 })).not.toHaveProperty("vip_level");
+  });
+
+  it.each([1, 4])("keeps gender %s", (gender) => {
+    expect(parsedProfile({ gender })).toEqual({ name: "Ada", gender });
+  });
+
+  it.each([0, 5, "1", "male", null])("drops gender %s", (gender) => {
+    expect(parsedProfile({ gender })).not.toHaveProperty("gender");
+  });
+
+  it("still passes an explicit null cosmetic id through (unequip)", () => {
+    expect(parsedProfile({ frame_id: null })).toEqual({ name: "Ada", frame_id: null });
+  });
+});
