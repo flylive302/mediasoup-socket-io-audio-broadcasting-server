@@ -336,4 +336,19 @@ describe("authMiddleware", () => {
     expect(next).toHaveBeenCalledWith(expect.objectContaining({ message: "Authentication failed" }));
     expect(metrics.authAttempts.inc).toHaveBeenCalledWith({ result: "error" });
   });
+
+  it("fails closed when the Redis client cannot be created (no rejection escapes)", async () => {
+    mockGetRedisClient.mockImplementationOnce(() => {
+      throw new Error("ENOENT: TLS CA file missing");
+    });
+    const socket = createMockSocket();
+    const next = vi.fn();
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    await expect(authMiddleware(socket as any, next)).resolves.toBeUndefined();
+
+    expect(next).toHaveBeenCalledOnce();
+    expect(next).toHaveBeenCalledWith(expect.objectContaining({ message: "Authentication failed" }));
+    expect(metrics.authAttempts.inc).toHaveBeenCalledWith({ result: "error" });
+  });
 });

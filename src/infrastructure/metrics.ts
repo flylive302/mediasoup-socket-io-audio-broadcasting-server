@@ -297,10 +297,8 @@ export const metrics = {
   authAttempts: new Counter({
     name: "flylive_auth_attempts_total",
     help: "Authentication attempts",
-    // result: success, invalid_token, no_token, origin_blocked, error, redis_error
-    // (corrected from a documented set of 4 — including
-    // "cache_hit", which is never emitted — to the 6 values actually incremented; see
-    // src/auth/middleware.ts and src/auth/jwtValidator.ts)
+    // result: success, invalid_token, invalid_token_type, no_token, origin_blocked, error,
+    // redis_error — incremented in src/auth/middleware.ts and src/auth/jwtValidator.ts
     labelNames: ["result"] as const,
     registers: [metricsRegistry],
   }),

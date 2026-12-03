@@ -32,7 +32,8 @@ export async function authMiddleware(
   }
 
   // GATE
-  const token =
+  // `unknown`: auth.token is client-supplied JSON, so the string check below is load-bearing.
+  const token: unknown =
     socket.handshake.auth.token || socket.handshake.headers["authorization"];
 
   if (!token) {
@@ -41,12 +42,17 @@ export async function authMiddleware(
     return next(new Error(Errors.AUTH_REQUIRED));
   }
 
+  if (typeof token !== "string") {
+    logger.warn({ socketId: socket.id, tokenType: typeof token }, "Non-string token rejected");
+    metrics.authAttempts.inc({ result: "invalid_token_type" });
+    return next(new Error(Errors.INVALID_CREDENTIALS));
+  }
+
   const cleanToken = token.replace(/^Bearer\s+/i, "");
 
   // EXECUTE
-  const redis = getRedisClient();
-
   try {
+    const redis = getRedisClient();
     const jwtUser = await verifyJwt(cleanToken, redis, logger);
 
     if (!jwtUser) {
@@ -60,8 +66,8 @@ export async function authMiddleware(
 
     // adopt the handshake-supplied correlation id (or mint one) so every
     // subsequent log line for this socket — starting with the two below — carries it.
-    // resolveCorrelationId is the same validation `createHandler`/`createSimpleHandler`
-    // already run against `socket.data.correlationId`; resolving here means the value
+    // resolveCorrelationId is the same validation `createHandler` already runs
+    // against `socket.data.correlationId`; resolving here means the value
     // they read is always already-valid, never the raw untrusted handshake input.
     const rawCorrelationId = socket.handshake.auth.correlationId;
     const correlationId = resolveCorrelationId(
