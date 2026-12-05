@@ -9,9 +9,10 @@ check() {
   local message="$1"
   local pattern="$2"
   local target="$3"
-  if grep -R -nE "$pattern" "$target" --include='*.ts' 2>/dev/null >/tmp/arch_check_msab.out; then
+  local out
+  if out=$(grep -R -nE "$pattern" "$target" --include='*.ts' 2>/dev/null); then
     echo "FAIL: $message"
-    cat /tmp/arch_check_msab.out
+    printf '%s\n' "$out"
     violations=$((violations + 1))
   fi
 }
