@@ -18,6 +18,7 @@ import { metrics } from "@src/infrastructure/metrics.js";
 import { seenRecently } from "@src/infrastructure/sentry/dedupe.js";
 import { getIceServers } from "@src/config/iceServers.js";
 import { reactError } from "@src/shared/react-error.js";
+import { isClosedTransportError } from "@src/shared/closed-transport-error.js";
 import type { Socket } from "socket.io";
 import type { ClientData } from "@src/client/clientManager.js";
 
@@ -180,15 +181,6 @@ const transportRestartIceHandler = createHandler(
   },
 );
 
-/** Worker-side rejections that just mean "this transport is already gone". */
-function isClosedTransportError(err: unknown): boolean {
-  if (!(err instanceof Error)) return false;
-  return (
-    err.name === "InvalidStateError" ||
-    /handler with ID .* not found|transport closed/i.test(err.message)
-  );
-}
-
 // 3. Produce (Audio) — always on source router
 const audioProduceHandler = createHandler(
   "audio:produce",
@@ -345,6 +337,11 @@ const audioConsumeHandler = createHandler(
       return { success: false, error: Errors.ROOM_NOT_FOUND };
     }
 
+    // A video consumer here would get an audio ClientLeg (quality registry + RTP sweep).
+    if (cluster.isVideoProducer(producerId)) {
+      return { success: false, error: Errors.CANNOT_CONSUME };
+    }
+
     // Check if the source producer can be consumed on THIS listener's
     // distribution router (not router[0] — piped sets can diverge on failure)
     if (
@@ -408,7 +405,8 @@ const selfMuteHandler = createHandler(
     const cluster = context.roomManager.getRoom(roomId);
     const producer = cluster?.getProducer(producerId);
 
-    if (!producer) {
+    // A camera producer is not an audio producer: no pause, no seat:userMuted.
+    if (!producer || producer.kind === "video") {
       return { success: false, error: Errors.PRODUCER_NOT_FOUND };
     }
 
@@ -452,7 +450,8 @@ const selfUnmuteHandler = createHandler(
     const cluster = context.roomManager.getRoom(roomId);
     const producer = cluster?.getProducer(producerId);
 
-    if (!producer) {
+    // A camera producer is not an audio producer: no resume, no seat:userMuted.
+    if (!producer || producer.kind === "video") {
       return { success: false, error: Errors.PRODUCER_NOT_FOUND };
     }
 

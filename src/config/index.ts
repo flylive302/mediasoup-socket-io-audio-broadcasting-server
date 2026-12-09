@@ -181,6 +181,16 @@ const configSchema = z.object({
   // Room Video. Ships INERT: absent ⇒ false ⇒ every
   // videoPlayer:* handler refuses and the join ack never reads Redis for it.
   VIDEO_PLAYER_ENABLED: booleanEnvSchema,
+  // Camera video spike. Ships INERT: off ⇒ no router gets a video codec and
+  // every video:* event refuses. Only a Room on the list gets VP8, read once
+  // when its routers are created — a Room already live keeps its codecs.
+  LIVESTREAM_VIDEO_ENABLED: booleanEnvSchema,
+  LIVESTREAM_SPIKE_ROOM_IDS: z
+    .string()
+    .default("")
+    .transform((s): ReadonlySet<string> =>
+      new Set(s.split(",").map((id) => id.trim()).filter(Boolean)),
+    ),
   // picks ~1 per 300 ms per (sender, room); FE coalesces taps.
   RATE_LIMIT_LUCKY_NUMBER_PICKS_PER_WINDOW: z.coerce.number().default(1),
   RATE_LIMIT_LUCKY_NUMBER_PICKS_WINDOW_SECONDS: z.coerce.number().default(0.3),

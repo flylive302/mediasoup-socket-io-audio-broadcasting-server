@@ -13,6 +13,7 @@ import { inboxTypingHandler } from "./inbox-typing/index.js";
 import { presenceHandler } from "./presence/index.js";
 import { luckyNumberHandler } from "./lucky-number/index.js";
 import { videoPlayerHandler, videoPlayerLifecycle } from "./video-player/index.js";
+import { livestreamVideoHandler } from "./livestream-video/index.js";
 
 import { registerLifecycle } from "@src/shared/lifecycle.js";
 import { audioPlayerLifecycle } from "./audio-player/audio-player.lifecycle.js";
@@ -31,6 +32,7 @@ export const domains: DomainRegistration[] = [
   presenceHandler,
   luckyNumberHandler,
   videoPlayerHandler,
+  livestreamVideoHandler,
 ] as const;
 
 /**

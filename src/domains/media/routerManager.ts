@@ -7,6 +7,10 @@ import {
 } from "./quality/scoreObservers.js";
 import type { ClientLeg } from "./quality/scoreRegistry.js";
 import type { QualityDirection } from "./quality/qualityAggregator.js";
+import {
+  AUDIO_ROOM_MEDIA_PROFILE,
+  type RoomMediaProfile,
+} from "./room-media-profile.js";
 
 /**
  * One live client leg, ready for ticket 02's statistics sweep.
@@ -47,6 +51,7 @@ export class RouterManager {
     worker: mediasoup.types.Worker,
     private readonly logger: Logger,
     webRtcServer: mediasoup.types.WebRtcServer | null = null,
+    private readonly profile: RoomMediaProfile = AUDIO_ROOM_MEDIA_PROFILE,
   ) {
     this.worker = worker;
     this.webRtcServer = webRtcServer;
@@ -58,7 +63,7 @@ export class RouterManager {
     this.logger.debug("Creating room router");
 
     this.router = await this.worker.createRouter({
-      mediaCodecs: mediasoupConfig.router.mediaCodecs,
+      mediaCodecs: this.profile.mediaCodecs,
     });
 
     this.audioObserver = await this.router.createAudioLevelObserver(
@@ -113,10 +118,8 @@ export class RouterManager {
       await this.router.createWebRtcTransport(transportOptions);
 
     // Apply max incoming bitrate limit (set via API, not constructor option)
-    if (mediasoupConfig.maxIncomingBitrate) {
-      await transport.setMaxIncomingBitrate(
-        mediasoupConfig.maxIncomingBitrate,
-      );
+    if (this.profile.maxIncomingBitrate) {
+      await transport.setMaxIncomingBitrate(this.profile.maxIncomingBitrate);
     }
 
     transport.on("dtlsstatechange", (dtlsState) => {
