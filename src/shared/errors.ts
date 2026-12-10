@@ -48,6 +48,9 @@ export const Errors = {
   /** The media slot is held by another user; ack `data: { heldBy, userId }`. */
   MEDIA_SLOT_BUSY: "media_slot_busy",
 
+  /** Camera video spike: flag off, Room not on the spike list, or an edge Room. */
+  LIVESTREAM_VIDEO_DISABLED: "livestream_video_disabled",
+
   SEAT_TAKEN: "Seat is already taken",
   SEAT_LOCKED: "Seat is locked",
   SEAT_NOT_LOCKED: "Seat is not locked",

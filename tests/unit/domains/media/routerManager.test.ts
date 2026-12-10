@@ -125,6 +125,52 @@ describe("RouterManager", () => {
     });
   });
 
+  describe("room media profile (video-rooms 01)", () => {
+    const spikeProfile = {
+      mediaCodecs: [
+        { kind: "audio", mimeType: "audio/opus", clockRate: 48000, channels: 2 },
+        { kind: "video", mimeType: "video/VP8", clockRate: 90000 },
+      ],
+      maxIncomingBitrate: 3_000_000,
+      supportsVideo: true,
+    };
+
+    it("builds the router from the profile's codec list", async () => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const rm = new RouterManager(worker as any, mockLogger, null, spikeProfile as any);
+      await rm.initialize();
+
+      expect(worker.createRouter).toHaveBeenCalledWith({
+        mediaCodecs: spikeProfile.mediaCodecs,
+      });
+    });
+
+    it("caps transport ingress at the profile's bitrate", async () => {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const rm = new RouterManager(worker as any, mockLogger, null, spikeProfile as any);
+      await rm.initialize();
+      const mockTransport = createMockWebRtcTransport("t-v");
+      worker._router.createWebRtcTransport.mockResolvedValue(mockTransport);
+
+      await rm.createWebRtcTransport(true);
+
+      expect(mockTransport.setMaxIncomingBitrate).toHaveBeenCalledWith(3_000_000);
+    });
+
+    it("skips the ingress cap when the Audio Room value is 0", async () => {
+      // The config mock above sets maxIncomingBitrate: 0; no profile = Audio Room.
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const rm = new RouterManager(worker as any, mockLogger);
+      await rm.initialize();
+      const mockTransport = createMockWebRtcTransport("t-a");
+      worker._router.createWebRtcTransport.mockResolvedValue(mockTransport);
+
+      await rm.createWebRtcTransport(true);
+
+      expect(mockTransport.setMaxIncomingBitrate).not.toHaveBeenCalled();
+    });
+  });
+
   describe("createWebRtcTransport()", () => {
     it("creates transport with WebRtcServer when provided", async () => {
       const mockWebRtcServer = { id: "wrs-1" };

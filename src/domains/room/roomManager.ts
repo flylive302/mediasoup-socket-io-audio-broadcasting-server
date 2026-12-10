@@ -5,6 +5,7 @@ import { reactError } from "@src/shared/react-error.js";
 import { recordRedisDegradation } from "@src/shared/redis-degradation.js";
 import type { WorkerManager } from "@src/infrastructure/worker.manager.js";
 import { RoomMediaCluster } from "@src/domains/media/roomMediaCluster.js";
+import { selectRoomMediaProfile } from "@src/domains/media/room-media-profile.js";
 import type { ClientLegHandle } from "@src/domains/media/routerManager.js";
 import { RoomStateRepository } from "./roomState.js";
 import { LaravelClient } from "@src/integrations/laravelClient.js";
@@ -447,7 +448,11 @@ export class RoomManager {
     logger.info({ roomId }, "Creating new room");
 
     // 1. Create RoomMediaCluster (handles its own worker selection)
-    const cluster = new RoomMediaCluster(this.workerManager, logger);
+    const cluster = new RoomMediaCluster(
+      this.workerManager,
+      logger,
+      selectRoomMediaProfile(roomId),
+    );
     await cluster.initialize();
 
     // 2. Setup Active Speaker Detector

@@ -68,6 +68,22 @@ export const mediasoupConfig = {
   // starved the music once the mic cap went up.
   maxIncomingBitrate: 256000,
 
+  // Camera video spike Rooms only (selectRoomMediaProfile). Kept out of
+  // `router.mediaCodecs` so an Audio Room's router capabilities never change.
+  livestreamSpike: {
+    videoCodecs: [
+      {
+        kind: "video",
+        mimeType: "video/VP8",
+        clockRate: 90000,
+        parameters: { "x-google-start-bitrate": 1000 },
+      },
+    ] as unknown as mediasoup.types.RtpCodecCapability[],
+    // The 256k audio cap above would throttle a 540x960 simulcast sender to a
+    // thumbnail and make the spike's bitrate numbers meaningless.
+    maxIncomingBitrate: 3_000_000,
+  },
+
   // Speaking-indicator settings (AudioLevelObserver: reports ALL producers
   // above threshold each interval — concurrent speakers, not one dominant).
   audioLevelObserver: {

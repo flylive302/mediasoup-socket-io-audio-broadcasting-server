@@ -132,6 +132,20 @@ export const audioConsumeSchema = z.object({
   rtpCapabilities: rtpCapabilitiesSchema,
 });
 
+export const videoProduceSchema = z.object({
+  roomId: roomIdSchema,
+  transportId: z.string().uuid(),
+  kind: z.enum(["video"]),
+  rtpParameters: rtpParametersSchema,
+});
+
+export const videoConsumeSchema = z.object({
+  roomId: roomIdSchema,
+  transportId: z.string().uuid(),
+  producerId: z.string().uuid(),
+  rtpCapabilities: rtpCapabilitiesSchema,
+});
+
 
 export const joinRoomSchema = z.object({
   roomId: roomIdSchema,

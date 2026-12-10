@@ -18,6 +18,10 @@ import { retryAsync } from "@src/shared/retry.js";
 import { reactError } from "@src/shared/react-error.js";
 import { RouterManager, type ClientLegHandle } from "./routerManager.js";
 import type { ClientLeg } from "./quality/scoreRegistry.js";
+import {
+  AUDIO_ROOM_MEDIA_PROFILE,
+  type RoomMediaProfile,
+} from "./room-media-profile.js";
 
 interface DistributionRouter {
   routerManager: RouterManager;
@@ -48,6 +52,10 @@ export class RoomMediaCluster {
   /** Tracks sourceProducerIds for piping to new distribution routers */
   private readonly sourceProducerIds: Set<string> = new Set();
 
+  // Kept apart from sourceProducerIds: that set feeds getSourceProducers
+  // (cascade edges pipe from it) and the audio mode gate.
+  private readonly videoProducerIds: Set<string> = new Set();
+
 
 
   private activeSpeakerDetector: { stop(): void } | null = null;
@@ -55,7 +63,12 @@ export class RoomMediaCluster {
   constructor(
     private readonly workerManager: WorkerManager,
     private readonly logger: Logger,
+    private readonly profile: RoomMediaProfile = AUDIO_ROOM_MEDIA_PROFILE,
   ) {}
+
+  get supportsVideo(): boolean {
+    return this.profile.supportsVideo;
+  }
 
   // Public Accessors (RouterManager-compatible interface)
 
@@ -109,7 +122,12 @@ export class RoomMediaCluster {
     const worker = this.workerManager.getLeastLoadedWorker();
     const webRtcServer = this.workerManager.getWebRtcServer(worker);
 
-    this.sourceRouter = new RouterManager(worker, this.logger, webRtcServer);
+    this.sourceRouter = new RouterManager(
+      worker,
+      this.logger,
+      webRtcServer,
+      this.profile,
+    );
     await this.sourceRouter.initialize();
     this.workerManager.incrementRouterCount(worker);
 
@@ -211,6 +229,32 @@ export class RoomMediaCluster {
     });
 
     await this.pipeProducerToAllDistributionRouters(producer.id);
+  }
+
+  /**
+   * No ClientLeg on purpose: a video producer must never reach the
+   * audio-quality score observers or the RTP sweep.
+   */
+  async registerVideoProducer(
+    producer: mediasoup.types.Producer,
+  ): Promise<void> {
+    if (!this.sourceRouter) throw new Error("Cluster not initialized");
+
+    this.sourceRouter.registerProducer(producer);
+    this.videoProducerIds.add(producer.id);
+    // observer close fires on every close path, including a bare close();
+    // a stale id would make every later distribution router fail to pipe it.
+    producer.observer.on("close", () => {
+      this.videoProducerIds.delete(producer.id);
+    });
+
+    await this.pipeProducerToAllDistributionRouters(producer.id);
+  }
+
+  // False means "not known to be video", never "known to be audio": a
+  // cascade-piped audio producer is not on this cluster's source router.
+  isVideoProducer(producerId: string): boolean {
+    return this.videoProducerIds.has(producerId);
   }
 
   getProducer(producerId: string): mediasoup.types.Producer | undefined {
@@ -415,7 +459,12 @@ export class RoomMediaCluster {
     );
     const webRtcServer = this.workerManager.getWebRtcServer(worker);
 
-    const routerManager = new RouterManager(worker, this.logger, webRtcServer);
+    const routerManager = new RouterManager(
+      worker,
+      this.logger,
+      webRtcServer,
+      this.profile,
+    );
     await routerManager.initialize();
     this.workerManager.incrementRouterCount(worker);
 
@@ -429,8 +478,9 @@ export class RoomMediaCluster {
     // All-or-nothing: a router missing even one speaker gives its listeners
     // a silently incomplete room, so on failure tear the router down and
     // rethrow — the joining listener fails loudly and retries.
+    const toPipe = [...this.sourceProducerIds, ...this.videoProducerIds];
     try {
-      for (const sourceProducerId of this.sourceProducerIds) {
+      for (const sourceProducerId of toPipe) {
         await this.pipeProducerToDistributionRouter(sourceProducerId, dist);
       }
     } catch (err) {
@@ -445,7 +495,7 @@ export class RoomMediaCluster {
       {
         distIndex: this.distributionRouters.length - 1,
         workerPid: worker.pid,
-        pipedProducers: this.sourceProducerIds.size,
+        pipedProducers: toPipe.length,
       },
       "RoomMediaCluster: distribution router created",
     );
@@ -561,6 +611,7 @@ export class RoomMediaCluster {
 
     this.transportOwnership.clear();
     this.sourceProducerIds.clear();
+    this.videoProducerIds.clear();
     this.consumerOwnership.clear();
   }
 
