@@ -75,7 +75,7 @@ cmd_preflight() {
 
   offered="$(awsx ec2 describe-instance-type-offerings --location-type availability-zone \
     --filters "Name=location,Values=$VR03_AZ" "Name=instance-type,Values=$MSAB_INSTANCE_TYPE,$BOTS_INSTANCE_TYPE" \
-    --query 'InstanceTypeOfferings[].InstanceType' --output text)"
+    --query 'InstanceTypeOfferings[].InstanceType' --output text | tr '\t' ' ')"
   [[ " $offered " == *" $MSAB_INSTANCE_TYPE "* ]] || die "$MSAB_INSTANCE_TYPE not offered in $VR03_AZ."
   [[ " $offered " == *" $BOTS_INSTANCE_TYPE "* ]] || die "$BOTS_INSTANCE_TYPE not offered in $VR03_AZ."
 
