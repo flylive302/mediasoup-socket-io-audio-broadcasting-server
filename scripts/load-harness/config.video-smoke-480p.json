@@ -1,0 +1,26 @@
+{
+  "_comment": [
+    "Local smoke for the video bots (480p): 1 Host + 6 Viewers (2 canaries) in one spike Room for 150 s.",
+    "Target = a local MSAB started with LIVESTREAM_VIDEO_ENABLED=true and LIVESTREAM_SPIKE_ROOM_IDS",
+    "containing vr03sm480-0 (node run-video.mjs --config <this> --dry-run prints the exact list).",
+    "No Prometheus locally: gates are skipped (verdict SMOKE); loss, bytes, canary fps, bot CPU and the",
+    "Q11/Q12 self-checks (read straight from MSAB's /metrics/prometheus with LOAD_INTERNAL_KEY) still record."
+  ],
+  "mode": "480p",
+  "target": {
+    "url": "http://localhost:3030",
+    "origin": "http://localhost:3000",
+    "environmentName": "load-test",
+    "expectedWorkers": 3,
+    "region": "ap-south-1"
+  },
+  "prometheus": { "url": null },
+  "fleet": { "processes": 2, "staggerMs": 150, "canariesPerRoom": 2 },
+  "ramp": {
+    "roomPrefix": "vr03sm480",
+    "holdSeconds": 150,
+    "warmupSeconds": 20,
+    "stopOnFail": true,
+    "steps": [{ "rooms": 1, "viewersPerRoom": 6 }]
+  }
+}

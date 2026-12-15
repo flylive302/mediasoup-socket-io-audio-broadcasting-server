@@ -1,0 +1,22 @@
+{
+  "_comment": [
+    "Local smoke for the join-cost runner: one Room grows to 10 / 25 / 50 members against a local MSAB.",
+    "No Prometheus locally: host CPU and lag read as —. LOAD_INTERNAL_KEY is optional; set it to record Q11/Q12 from MSAB's /metrics/prometheus.",
+    "The Room (vr03joinsm-0) is an ordinary Audio Room, not a spike Room."
+  ],
+  "mode": "join-cost",
+  "target": {
+    "url": "http://localhost:3030",
+    "origin": "http://localhost:3000",
+    "environmentName": "load-test",
+    "expectedWorkers": 3,
+    "region": "ap-south-1"
+  },
+  "prometheus": { "url": null },
+  "fleet": { "processes": 2, "joinsPerSecond": 10 },
+  "ramp": {
+    "roomPrefix": "vr03joinsm",
+    "settleSeconds": 15,
+    "steps": [{ "members": 10 }, { "members": 25 }, { "members": 50 }]
+  }
+}

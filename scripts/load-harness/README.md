@@ -134,6 +134,223 @@ unique one. `config.smoke.json` sets it (4 bots, survived); `config.loadgen-2x10
 - `audioFramesReceived` in the fleet stats is the harness's own proof that audio was actually
   decoded, not just signaled.
 
+## Video and join-cost modes (video-rooms ticket 03)
+
+Two more runners on the same guard, token and `runs/` layout. The audio files (`run.mjs`,
+`smoke-run.mjs`, `src/bot.mjs`, `src/fleet-worker.mjs`, `src/recorder.mjs`, `src/queries.mjs`)
+are unchanged.
+
+| Script | What it drives | Gates |
+|---|---|---|
+| `run-video.mjs` | per Room: 1 Host (synthetic camera → real libwebrtc VP8 encode + Opus) and N Viewers consuming picture + sound; `canariesPerRoom` of them decode and count frames | ticket 03's stop rule (`src/video-queries.mjs`); without Prometheus the verdict is `SMOKE (…)` and the host gates are not read |
+| `run-join-cost.mjs` | one ordinary Audio Room topped up to each step's `members`, signaling only (`room:join`, no media) | none stop it; join p95 > 1 s is flagged |
+| `bot-cpu-probe.mjs` | 1 Host + N Viewers per variant (`viewer`, `canary`) in fresh processes | none — prints bot vCPU per Viewer, loss, decoded fps, the Host's layers |
+
+```bash
+export LOAD_HARNESS_ALLOW_TARGET=<host> LOAD_JWT_SECRET=<secret>
+export LOAD_INTERNAL_KEY=<target's LARAVEL_INTERNAL_KEY>   # optional: Q11/Q12 read straight from MSAB
+node run-video.mjs --config config.video-ramp-480p-c7i-xlarge.json --dry-run   # prints LIVESTREAM_SPIKE_ROOM_IDS
+node run-video.mjs --config config.video-ramp-480p-c7i-xlarge.json
+node run-join-cost.mjs --config config.join-cost-c7i-xlarge.json
+node bot-cpu-probe.mjs --config config.video-smoke-480p.json --viewers 40 --processes 2
+```
+
+### Modes
+
+Sizes and bitrates copy the spike page's sender (frontend `composables/livestream/spikeEncodings.ts`).
+
+| `mode` | Host sends | Why |
+|---|---|---|
+| `360p` | 360×640, max 600 kbps | spike page size |
+| `480p` | **540×960**, max 1.2 Mbps | the spike page's default, ticket 02's measured size and simulcast's top layer — so single-480p and simulcast describe the same picture. 480×854 is not a size the phone sends |
+| `simulcast` | 2 layers, r0 270×480 (300 kbps) + r1 540×960 (1.2 Mbps), `L1T3` | ticket 02's verdict |
+
+wrtc (`@roamhq/wrtc` 0.8) does real simulcast: the offer carries `a=rid:r0/r1` + `a=simulcast:send r0;r1`,
+both layers encode at 30 fps and MSAB's simulcast consumer forwards them. The synthetic picture
+matters: per-pixel random texture, or a block moving an odd number of pixels, made VP8 drop r0 to
+~20 fps (see the comment in `src/video.mjs`).
+
+🔴 **A wall-clock step on the bot box wrecks simulcast — and the local WSL VM steps every 33 s.**
+The local WSL2 VM's wall clock jumps ~0.75–1 s forward every 33.0 s (the monotonic clock does not;
+`date` vs `performance.now()` shows it on an idle box). Every step is followed within 2 s by a
+bandwidth-estimate collapse on **every** Viewer transport at once (1.6 Mbps → 50–300 kbps), and
+the estimate then takes ~3–30 s to climb back. Simulcast Viewers follow the estimate down to r0, or
+to nothing, and ask for a keyframe at each switch — that was the "choppy simulcast" (canary 3–27 fps,
+~1 PLI / 3 s). Single-layer 360p/480p see the same collapses but forward every packet anyway, so
+they still decode 30 fps. Not MSAB: the 128 kbps `initialAvailableOutgoingBitrate` start was
+tested and ruled out (the estimate reaches 1.6 Mbps within ~1 s either way; a 1 Mbps start
+changed nothing). `run-video.mjs` therefore watches the clocks in the controller and in every bot process
+(`src/bot-box-time.mjs`): a wall-clock step ≥ 50 ms, or any bot process freezing ≥ 250 ms, from
+30 s before the hold to its end makes the step **VOID**; a gate that also tripped is still recorded. Local simulcast
+smoke runs read VOID for this reason; simulcast fps / layer / bytes figures come from the run-day
+bot box only.
+
+### What each step records (`steps.jsonl`, `SUMMARY.md`)
+
+| Figure | Source |
+|---|---|
+| Viewer video / audio loss % | receiver `getStats()` inbound-rtp, **our consumers' SSRCs only** (see trap below) |
+| kbps and GB per Viewer-hour, $ vs the PRD table | transport `bytesReceived` (all the SFU sent: media, RTX, probation padding, RTCP) × $0.1093/GB |
+| Canary decoded fps + share of frames per decoded size | `RTCVideoSink` — the size split shows which simulcast layer Viewers really got |
+| MSAB host CPU, per core, busiest worker core, memory, tx bytes, routers per worker | node_exporter + MSAB via Prometheus, averaged over the hold |
+| vCPU and MiB per 100 Viewers | host figures minus the idle baseline taken before step 0 |
+| Join p50 / p95 / p99 | the bots' own `room:join` ack times, this step's joins only |
+| Bot box CPU %, bot vCPU per Viewer | `os.cpus()` / `process.cpuUsage()` of the bot processes |
+| Q11 / Q12 | MSAB `/metrics/prometheus` read directly (needs `LOAD_INTERNAL_KEY`), plus `queries.mjs`'s Q11–Q13 when Prometheus is set |
+
+Stop rule (ticket 03, `src/video-queries.mjs` — separate from the audio SLO catalog): host CPU ≥ 70 %
+or any worker core ≥ 85 % · video loss > 1 % · join p95 > 1 s · event-loop lag p99 > 50 ms → FAIL;
+bot box CPU > 70 %, or a bot-box wall-clock step ≥ 50 ms / bot process freeze ≥ 250 ms from 30 s
+before the hold to its end → **VOID**, with any gate that also tripped still recorded (the generator was the limit). The highest PASS step held ≥ 10 min ÷ 3
+workers is the Viewers-per-worker figure.
+
+🔴 **mediasoup's RTP probator shows up as phantom loss.** MSAB's consumers send probation padding
+on SSRC 1234. libwebrtc opens an unsignaled inbound stream for it and reports its gaps as
+`packetsLost` plus ~1 PLI/s, which reads as 1–3 % loss (21 % in simulcast) on a clean loopback.
+`src/video-bot.mjs` counts only SSRCs from our own consumers' `rtpParameters`; never sum every
+inbound-rtp entry.
+
+### Video producer ids reach late Viewers out of band
+
+The `room:join` ack lists audio producers only; `video:newProducer` goes to sockets already in the
+Room. So `run-video.mjs` adds each Room's Host first, takes its producer id from the Host bot's own
+`video:produce` ack, and hands it to every Viewer that joins later. MSAB still gates every
+`video:consume` as for a real client; only discovery is harness-side.
+
+### Bot box sizing — every wrtc Viewer decodes
+
+libwebrtc decodes every received video stream whether or not a sink is attached (non-canary
+Viewers report `framesDecoded` ≈ 30 fps; `track.enabled = false` does not stop it either). So there
+is no cheap "no-decode" Viewer: the canary only adds the sink's frame copy. Measured with
+`bot-cpu-probe.mjs` (40 Viewers in 2 processes, 60 s, local 20-core box, 2026-12-15):
+
+| Mode | Viewer (no sink) vCPU | Canary vCPU | Host vCPU | 1,000 Viewers busy | box at 70 % |
+|---|---|---|---|---|---|
+| 360p | 0.064 | 0.082 | 0.24 | 64 vCPU | ≥ 92 vCPU |
+| 480p | 0.116 | 0.178 | 0.46 | 116 vCPU | ≥ 166 vCPU |
+| simulcast | 0.055 * | 0.060 * | 0.46 | 55–116 * vCPU | ≥ 79–166 * vCPU |
+
+\* Simulcast Viewers in this probe sat mostly on r0 (≈ 15–18 fps decoded, ~0.45 Mbps — the WSL clock-step artifact above), so the low
+figure is r0's cost; a Viewer on r1 costs what a 480p Viewer does. Size the box from the 480p row.
+
+`run-video.mjs --dry-run` prints the box a config's top step needs from these figures (simulcast
+uses the 480p figure). A c7i.48xlarge (192 vCPU) carries about 2,100 Viewers at 360p and 1,150 at
+480p under 70 %; the ramp configs' later steps go past that on purpose and will read VOID unless
+the bots are split across boxes (not built — see the report). EC2 quota
+in ap-south-1 read 2026-12-15: spot vCPU (`L-34B43A08`) 512, on-demand (`L-1216C47A`) 128.
+
+### Video and join-cost configs
+
+| File | Load | Notes |
+|---|---|---|
+| `config.video-smoke-{360p,480p,simulcast}.json` | 1 Room × (1 Host + 6 Viewers, 2 canaries), 150 s | local MSAB, no Prometheus; prefixes `vr03sm360` / `vr03sm480` / `vr03smsim` |
+| `config.video-ramp-{360p,480p,simulcast}-c7i-xlarge.json` | 6 Rooms, 17 → 700 Viewers per Room (102 → 4,200 Viewers), 600 s holds | run day; identical steps, own prefix each (`vr03v360`, `vr03v480`, `vr03vsim`) |
+| `config.join-cost-smoke.json` | 10 → 25 → 50 members | local |
+| `config.join-cost-c7i-xlarge.json` | 100 → 500 → 1,000 members at 10 joins/s | run day; prefix `vr03join` |
+
+All of them omit `fleet.userIdBase`; `run-video.mjs` and `run-join-cost.mjs` refuse a config that sets it.
+
+### Run-day prerequisites (on top of the audio ones above)
+
+| Prerequisite | Why |
+|---|---|
+| Target MSAB has `LIVESTREAM_VIDEO_ENABLED=true` and `LIVESTREAM_SPIKE_ROOM_IDS` = the `--dry-run` line of every video config of the day, **before the first join** | ids are matched as exact strings; a Room created before the flag keeps audio-only routers and refuses `livestream_video_disabled`. The join-cost Room is an ordinary Audio Room and stays off the list |
+| A test image built from `work` (the spike code is not on `master`), under its own non-`sha-` tag | the ECR repo is immutable and keeps only the last 10 `sha-` tags |
+| `LARAVEL_API_URL` still unreachable (`getent hosts app.staging.flyliveapp.com` → no answer) | the join's Laravel calls (room pin, member role, XP warm) are fire-and-forget and fail harmlessly; no stub is needed for a Host to publish. Proven locally with Laravel down |
+| Bot box sized from the table above | a step the box cannot carry is VOID |
+| Watch the MSAB box's network allowance | c7i.xlarge has a ~1.56 Gbps baseline; at ~1.3 Mbps per 480p Viewer that is ~1,200 Viewers. Read `ethtool -S <iface> \| grep allowance` on the box after each step — shaping shows as Viewer loss (VG3) |
+| One `roomPrefix` per campaign; never two runs at once | Rooms collide silently (gotchas `aws-ops.md`) |
+
+## Run day (ticket 03) — launch and destroy
+
+`run-day/launch.sh` and `run-day/destroy.sh` make and remove two throwaway boxes in the **prod
+account**, isolated from prod: the account's default VPC, one subnet (`VR03_AZ`, default
+`ap-south-1a`), their own SG, and the tag `Purpose=vr03-loadtest` on every resource. No IAM, ECR,
+terraform, Route53, ELB or SSM write. Constants and pinned versions live once in `run-day/lib.sh`.
+Ids, IPs, the image tag, the generated secrets and the SSH key live in `runs/run-day/` (gitignored, 0600).
+
+| Box | Type | Runs |
+|---|---|---|
+| `vr03-loadtest-msab` | c7i.xlarge, on-demand | the test image (3 workers, WebRtcServer ports 10000–10002), Redis on 127.0.0.1, node_exporter |
+| `vr03-loadtest-bots` | c7i.48xlarge, one-time spot | the harness, Node 22, Prometheus on 127.0.0.1:9090, node_exporter |
+
+Prerequisites: AWS CLI v2 with the `flylive-prod` profile in `~/.aws`; `git`, `ssh`, `ssh-keygen`,
+`openssl`, `curl`, Node ≥ 22; `npm ci` already run in this folder (`start-msab` runs the video
+configs' `--dry-run` locally, which loads wrtc). Local docker is not needed. The scripts refuse an
+`AWS_PROFILE` or `AWS_REGION` other than `flylive-prod` / `ap-south-1`.
+
+Run each step on its own and paste its `PROOF` line before the next. Paths below are from the
+repo root; the scripts work from any folder.
+
+1. `scripts/load-harness/run-day/launch.sh preflight` — read-only: account, default VPC and
+   subnet, AMI (Ubuntu 24.04 from the public SSM parameter), on-demand and spot vCPU headroom vs
+   need, operator IP, and 0 existing `Purpose=vr03-loadtest` resources. Then
+   `export VR03_CONFIRM_ACCOUNT=<the account id it printed>` — every later step except `status`
+   stops without it.
+2. `launch.sh network` — SG `vr03-loadtest-sg` (all traffic from itself, tcp 22 from your IP /32,
+   nothing else) and key pair `vr03-loadtest-key` (made locally with `ssh-keygen`; only the public
+   key goes to AWS). Proof lists the ingress rules. If your IP changes later, run it again: it adds
+   the new /32.
+3. `launch.sh msab` — proof: instance id, private/public IP, docker, Redis `PONG`, node_exporter 200.
+4. `launch.sh bots` — proof: spot request id, 192 vCPUs, Node version, Prometheus and node_exporter
+   200. Spot capacity errors: `destroy.sh`, then start again with another `VR03_AZ`.
+5. `launch.sh image work` — the test image is built **on the MSAB box** from
+   `git archive` of the landed `work` commit, tagged `flylive-msab:loadtest-vr03-<sha8>`. Never a
+   `sha-` tag, never pushed to ECR. A ref without `src/domains/media/room-media-profile.ts` (the
+   spike code) is refused. Proof: tag, commit, image id.
+6. `launch.sh start-msab` — writes the MSAB env file over SSH (0600) and starts the container.
+   `LIVESTREAM_SPIKE_ROOM_IDS` is the union of the three `config.video-ramp-*-c7i-xlarge.json`
+   dry runs, computed here, never hand-copied. `MEDIASOUP_ANNOUNCED_IP` is the MSAB **private** IP,
+   so bots stay on the private path. Proof: `/health`, ports 10000–10002 udp+tcp listening, number
+   of spike Rooms.
+7. `launch.sh harness` — ships this folder (no `node_modules`, `runs/`, `.env*` or local `config.json`), runs `npm ci` on the
+   bot box, rewrites `target.url` in every `config.*-c7i-xlarge.json` **on the box** from
+   `http://PATCH-ME-ON-BOX:3030` to `http://<msab-private-ip>:3030` (it fails unless the placeholder
+   is found exactly once per file), writes `~/vr03.env` (0600), and writes the Prometheus config
+   (5 s scrape, `honor_labels`, `X-Internal-Key` from a 0600 file). Proof: Prometheus targets `3/3`
+   up and the `region` label values include `ap-south-1`. The bot box's own node_exporter carries
+   `region="loadgen-bots"`, because `src/video-queries.mjs` reads MSAB host CPU from every
+   node_exporter series with `region="ap-south-1"`.
+8. `launch.sh status` — read-only: tagged resources, `state.env`, MSAB `/health`, and the ssh/scp
+   commands for both boxes.
+
+Run on the bot box (ssh command from `status`), inside `tmux` so a dropped SSH session does not
+kill a two-hour ramp. One run at a time:
+
+```bash
+tmux new -s vr03
+cd ~/load-harness && source ~/vr03.env
+node run-video.mjs --config config.video-ramp-480p-c7i-xlarge.json --dry-run
+node run-video.mjs --config config.video-ramp-360p-c7i-xlarge.json
+node run-video.mjs --config config.video-ramp-480p-c7i-xlarge.json
+node run-video.mjs --config config.video-ramp-simulcast-c7i-xlarge.json
+node run-join-cost.mjs --config config.join-cost-c7i-xlarge.json
+```
+
+After each step, read the MSAB box's network allowance (`ethtool -S ens5 | grep allowance` on the
+MSAB box; check the name with `ip -br link`).
+
+Copy the results back before destroying (the exact line is printed by `status`):
+
+```bash
+scp -i scripts/load-harness/runs/run-day/vr03-loadtest.pem -o IdentitiesOnly=yes \
+  -o UserKnownHostsFile=scripts/load-harness/runs/run-day/known_hosts \
+  -r ubuntu@<bots-public-ip>:load-harness/runs scripts/load-harness/runs/from-bots-<date>
+```
+
+Then tear down:
+
+```bash
+VR03_CONFIRM_ACCOUNT=<account id> scripts/load-harness/run-day/destroy.sh
+```
+
+It finds ids **only** by the `Purpose=vr03-loadtest` tag, re-reads each id's tag before deleting it,
+and then: cancel spot requests → terminate instances → wait terminated → delete leftover volumes
+and network interfaces → delete the SG → delete the key pair and the local pem. Only when every
+count is 0 does it also remove the local `jwt.secret`, `internal.key` and `state.env`. It is safe to run
+again. Paste its table and its last line; every count must be 0
+(`PROOF destroy: all counts 0 …`). Any other ending exits non-zero: run it again.
+
 ## What this tool does not do
 
 - It does not choose an instance size or draw conclusions — that's ticket 35.
