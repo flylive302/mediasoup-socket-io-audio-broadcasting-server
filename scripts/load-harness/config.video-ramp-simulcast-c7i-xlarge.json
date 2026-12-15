@@ -1,0 +1,51 @@
+{
+  "_comment": [
+    "Video ramp, mode simulcast, against the throwaway c7i.xlarge (4 vCPU → 3 mediasoup workers) — ticket 03.",
+    "The steps array is IDENTICAL across the 360p / 480p / simulcast configs; only mode and roomPrefix differ.",
+    "",
+    "6 Rooms (2 per worker), one Host each; Viewers grow per step. A Room's Viewers fill ONE distribution",
+    "router up to MAX_LISTENERS_PER_DISTRIBUTION_ROUTER (700) before a second opens, so 6 Rooms keep the",
+    "spread even up to 4,200 Viewers. Viewers per worker = the passing step's Viewers ÷ 3.",
+    "",
+    "target.url is a placeholder — re-derive the MSAB public IP per campaign and patch it on the loadgen box",
+    "(jq). Never the staging DNS name: src/guard.mjs refuses *.flyliveapp.com by design.",
+    "The target MSAB needs LIVESTREAM_VIDEO_ENABLED=true and every Room id of this config on",
+    "LIVESTREAM_SPIKE_ROOM_IDS BEFORE the first join (a Room created earlier keeps audio-only routers):",
+    "  node run-video.mjs --config <this file> --dry-run   prints the exact line.",
+    "",
+    "holdSeconds 600 + warmupSeconds 60: the ticket's 10-min hold, measured after joins settle and BWE ramps.",
+    "stopOnFail true — the ramp stops at the first FAIL; a VOID step (bot box > 70 %) stops it too.",
+    "fleet.userIdBase DELIBERATELY ABSENT (setting it pins every bot to one JWT id).",
+    "",
+    "Bot box: every wrtc Viewer decodes VP8, sink or not (bot-cpu-probe.mjs). Size it from the dry run's",
+    "line before the campaign; a step the box cannot carry is VOID, not a MSAB result."
+  ],
+  "mode": "simulcast",
+  "target": {
+    "url": "http://PATCH-ME-ON-BOX:3030",
+    "origin": "https://staging.flyliveapp.com",
+    "environmentName": "load-test",
+    "expectedWorkers": 3,
+    "region": "ap-south-1"
+  },
+  "prometheus": { "url": "http://127.0.0.1:9090" },
+  "fleet": { "processes": 24, "staggerMs": 500, "canariesPerRoom": 2 },
+  "ramp": {
+    "roomPrefix": "vr03vsim",
+    "holdSeconds": 600,
+    "warmupSeconds": 60,
+    "stopOnFail": true,
+    "steps": [
+      { "rooms": 6, "viewersPerRoom": 17 },
+      { "rooms": 6, "viewersPerRoom": 42 },
+      { "rooms": 6, "viewersPerRoom": 84 },
+      { "rooms": 6, "viewersPerRoom": 167 },
+      { "rooms": 6, "viewersPerRoom": 250 },
+      { "rooms": 6, "viewersPerRoom": 334 },
+      { "rooms": 6, "viewersPerRoom": 417 },
+      { "rooms": 6, "viewersPerRoom": 500 },
+      { "rooms": 6, "viewersPerRoom": 600 },
+      { "rooms": 6, "viewersPerRoom": 700 }
+    ]
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "_comment": [
+    "Join cost on today's join path: one ordinary Audio Room grows to 100 / 500 / 1,000 members, signaling only (no mediasoup, no wrtc).",
+    "target.url is PATCH-ME: re-derive the box's public IP per campaign. Never the staging DNS name — the guard refuses it.",
+    "fleet.userIdBase is deliberately absent (it pins every bot to one JWT id); the runner throws if it is set.",
+    "The Room is an ordinary Audio Room, so its id (vr03join-0) must NOT be on LIVESTREAM_SPIKE_ROOM_IDS.",
+    "One campaign = one roomPrefix: reusing a prefix collides with members left from an earlier run."
+  ],
+  "mode": "join-cost",
+  "target": {
+    "url": "http://PATCH-ME-ON-BOX:3030",
+    "origin": "https://staging.flyliveapp.com",
+    "environmentName": "load-test",
+    "expectedWorkers": 3,
+    "region": "ap-south-1"
+  },
+  "prometheus": { "url": "http://127.0.0.1:9090" },
+  "fleet": { "processes": 4, "joinsPerSecond": 10 },
+  "ramp": {
+    "roomPrefix": "vr03join",
+    "settleSeconds": 60,
+    "steps": [{ "members": 100 }, { "members": 500 }, { "members": 1000 }]
+  }
+}
