@@ -233,7 +233,7 @@ cmd_msab() {
   record_box MSAB "$id"
   pub="$(state_need MSAB_PUBLIC_IP)"
   wait_box_ready "$pub" "$NAME_MSAB"
-  facts="$(ssh_box "$pub" "sudo docker version --format '{{.Server.Version}}'; sudo docker exec $REDIS_CONTAINER redis-cli -p $REDIS_PORT ping; curl -fsS -o /dev/null -w '%{http_code}' http://127.0.0.1:$NODE_EXPORTER_PORT/metrics" | paste -sd ' ' -)"
+  facts="$(ssh_box "$pub" "sudo docker version --format '{{.Server.Version}}'; sudo docker exec $REDIS_CONTAINER redis-cli -p $REDIS_PORT ping; curl -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:$NODE_EXPORTER_PORT/metrics" | paste -sd ' ' -)"
   read -r docker_v redis_ping nodeexp <<<"$facts"
   [[ "$redis_ping" == PONG && "$nodeexp" == 200 ]] || die "MSAB box not healthy: $facts"
   proof "msab: $id $MSAB_INSTANCE_TYPE running private=$(state_get MSAB_PRIVATE_IP) public=$pub docker=$docker_v redis=$redis_ping node_exporter=$nodeexp"
@@ -246,7 +246,7 @@ cmd_bots() {
   record_box BOTS "$id"
   pub="$(state_need BOTS_PUBLIC_IP)"
   wait_box_ready "$pub" "$NAME_BOTS"
-  facts="$(ssh_box "$pub" "node --version; nproc; curl -fsS -o /dev/null -w '%{http_code}' http://127.0.0.1:$PROMETHEUS_PORT/-/ready; curl -fsS -o /dev/null -w '%{http_code}' http://127.0.0.1:$NODE_EXPORTER_PORT/metrics" | paste -sd ' ' -)"
+  facts="$(ssh_box "$pub" "node --version; nproc; curl -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:$PROMETHEUS_PORT/-/ready; curl -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:$NODE_EXPORTER_PORT/metrics" | paste -sd ' ' -)"
   read -r node_v cpus prom nodeexp <<<"$facts"
   [[ "$prom" == 200 && "$nodeexp" == 200 ]] || die "bot box not healthy: $facts"
   proof "bots: $id $BOTS_INSTANCE_TYPE spot=$(state_get BOTS_SPOT_REQUEST_ID) running private=$(state_get BOTS_PRIVATE_IP) public=$pub vcpus=$cpus node=$node_v prometheus=$prom node_exporter=$nodeexp"
@@ -416,7 +416,7 @@ cmd_start_msab() {
   [[ -z "$missing" ]] || die "WebRtcServer ports not listening (udp+tcp):$missing"
 
   local turn
-  turn="$(ssh_box "$pub" "sudo docker exec $MSAB_CONTAINER getent hosts $TURN_API_HOST" | awk '{print $1}' || true)"
+  turn="$(ssh_box "$pub" "sudo docker exec $MSAB_CONTAINER getent ahostsv4 $TURN_API_HOST" | awk 'NR==1{print $1}' || true)"
   [[ "$turn" == 127.0.0.1 ]] || log "WARN: TURN API host not pinned ($turn) — each transport will wait on a Cloudflare 401."
 
   proof "start-msab: image=$IMAGE_REPO:$tag health=$(tr -d '\n' <<<"$health" | cut -c1-120) webrtc_ports=$MEDIASOUP_RTC_MIN_PORT-$last_port udp+tcp listening" \
