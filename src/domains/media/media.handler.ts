@@ -19,6 +19,7 @@ import { seenRecently } from "@src/infrastructure/sentry/dedupe.js";
 import { getIceServers } from "@src/config/iceServers.js";
 import { reactError } from "@src/shared/react-error.js";
 import { isClosedTransportError } from "@src/shared/closed-transport-error.js";
+import { refuseLivestreamAudioProduce } from "@src/domains/livestream-video/livestream-host.gate.js";
 import type { Socket } from "socket.io";
 import type { ClientData } from "@src/client/clientManager.js";
 
@@ -203,6 +204,13 @@ const audioProduceHandler = createHandler(
     if (!transport) {
       return { success: false, error: Errors.TRANSPORT_NOT_FOUND };
     }
+
+    const notHost = await refuseLivestreamAudioProduce(
+      roomId,
+      String(socket.data.user.id),
+      context,
+    );
+    if (notHost) return notHost;
 
     const producer = await transport.produce({
       kind,

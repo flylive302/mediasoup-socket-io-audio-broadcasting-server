@@ -16,6 +16,7 @@ import { Errors } from "@src/shared/errors.js";
 import { ensureWarm } from "@src/domains/gift/balanceSync.js";
 import { readLuckyNumberSnapshot } from "@src/domains/lucky-number/index.js";
 import { getVideoPlayerState } from "@src/domains/video-player/index.js";
+import { livestreamJoinView } from "@src/domains/livestream-video/livestream-join.js";
 import {
   resolveJoinerRoomRole,
   roomRoleFor,
@@ -245,6 +246,9 @@ async function processJoin(
   const selfId = config.INSTANCE_ID;
 
   let cluster = await resolveClusterForJoin(roomId, context);
+  // A Livestream join must cost the same at any Room size: no fleet-wide
+  // participant list, no walk over local clients, no per-join broadcast.
+  const isLivestream = cluster.kind === "livestream";
 
   // seat-count authority. The joiner's payload seatCount
   // is applied ONLY when it establishes the room (state fresh from creation,
@@ -321,7 +325,9 @@ async function processJoin(
   // sharing the same Redis adapter, not just the local process.
   // via fetchSocketsSafe so a ghost adapter subscriber degrades the
   // snapshot to local-only instead of throwing and failing the entire join.
-  const remoteSockets = await fetchSocketsSafe(io, roomId, logger);
+  const remoteSockets = isLivestream
+    ? []
+    : await fetchSocketsSafe(io, roomId, logger);
   const participants: {
     id: number;
     name: string;
@@ -389,7 +395,9 @@ async function processJoin(
   // Producer tracking remains local — mediasoup producers only exist on the local instance
   // Build Map for O(1) participant lookup (was O(n²) with .find() in loop)
   const participantMap = new Map(participants.map((p) => [p.id, p]));
-  const allLocalClients = clientManager.getClientsInRoom(roomId);
+  const allLocalClients = isLivestream
+    ? []
+    : clientManager.getClientsInRoom(roomId);
   for (const c of allLocalClients) {
     if (c.socketId === socket.id) continue;
 
@@ -591,8 +599,18 @@ async function processJoin(
       ? (originSnapshot.videoPlayer ?? null)
       : await getVideoPlayerState(context.redis, roomId);
 
+  const livestream = isLivestream
+    ? livestreamJoinView(
+        cluster,
+        roomManager.livestreamHostOf(roomId),
+        seats,
+        newCount,
+      )
+    : null;
+
   return {
     rtpCapabilities,
+    livestream,
     participants,
     seats,
     lockedSeats,
@@ -675,43 +693,47 @@ function afterJoin(
     });
   }
 
-  // resolve the joiner's rank in the background — the join
-  // never waits on Laravel; the badge arrives via room:userRole.
-  resolveJoinerRoomRole(socket, roomId, context);
-
   // warm the joiner's ledger key when cold so
   // the first tap is not judged `cold`. Fire-and-forget; no-op when off.
   void ensureWarm(socket.data.user.id);
 
   const u = socket.data.user;
-  emitToRoom(
-    socket,
-    roomId,
-    "room:userJoined",
-    {
-      userId: u.id,
-      user: {
-        id: u.id,
-        name: u.name,
-        signature: u.signature,
-        avatar: u.avatar,
-        frame_id: u.frame_id,
-        chat_bubble_id: u.chat_bubble_id,
-        entry_animation_id: u.entry_animation_id,
-        data_card_id: u.data_card_id,
-        mice_wave_id: u.mice_wave_id,
-        slides_id: u.slides_id,
-        gender: u.gender,
-        country: u.country,
-        wealth_xp: u.wealth_xp,
-        charm_xp: u.charm_xp,
-        vip_level: u.vip_level ?? 0,
-        date_of_birth: u.date_of_birth ?? null,
-        equipped_badges: u.equipped_badges ?? [],
+  // A Livestream Viewer gets no roster (the count arrives on a timer), and the
+  // role lookup would cost one Laravel call per Viewer for a badge no one sees.
+  if (!result.livestream) {
+    // resolve the joiner's rank in the background — the join
+    // never waits on Laravel; the badge arrives via room:userRole.
+    resolveJoinerRoomRole(socket, roomId, context);
+
+    emitToRoom(
+      socket,
+      roomId,
+      "room:userJoined",
+      {
+        userId: u.id,
+        user: {
+          id: u.id,
+          name: u.name,
+          signature: u.signature,
+          avatar: u.avatar,
+          frame_id: u.frame_id,
+          chat_bubble_id: u.chat_bubble_id,
+          entry_animation_id: u.entry_animation_id,
+          data_card_id: u.data_card_id,
+          mice_wave_id: u.mice_wave_id,
+          slides_id: u.slides_id,
+          gender: u.gender,
+          country: u.country,
+          wealth_xp: u.wealth_xp,
+          charm_xp: u.charm_xp,
+          vip_level: u.vip_level ?? 0,
+          date_of_birth: u.date_of_birth ?? null,
+          equipped_badges: u.equipped_badges ?? [],
+        },
       },
-    },
-    context.cascadeRelay,
-  );
+      context.cascadeRelay,
+    );
+  }
 
   // Reclaim re-sync: every client rendered the disconnect as a real leave
   // (seat cleared), so on a successful within-grace reclaim the seat must be
@@ -813,6 +835,8 @@ export const joinRoomHandler = createHandler(
       // paused), so it cannot anchor the offset; without this a phone whose clock
       // is off would land on the wrong second. Flag-gated like the rest.
       ...(config.VIDEO_PLAYER_ENABLED && { serverNow: Date.now() }),
+      // Livestream Rooms only: kind, viewerCount, host. An Audio Room's ack gains no key.
+      ...result.livestream,
     } as HandlerResult;
   },
 );

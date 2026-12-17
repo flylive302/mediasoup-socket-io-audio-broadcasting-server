@@ -146,6 +146,15 @@ export const videoConsumeSchema = z.object({
   rtpCapabilities: rtpCapabilitiesSchema,
 });
 
+export const videoCloseProducerSchema = z.object({
+  roomId: roomIdSchema,
+  producerId: z.string().uuid(),
+});
+
+export const livestreamEndSchema = z.object({
+  roomId: roomIdSchema,
+});
+
 
 export const joinRoomSchema = z.object({
   roomId: roomIdSchema,

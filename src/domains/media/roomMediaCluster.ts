@@ -22,6 +22,7 @@ import {
   AUDIO_ROOM_MEDIA_PROFILE,
   type RoomMediaProfile,
 } from "./room-media-profile.js";
+import type { RoomKind } from "@src/integrations/laravelClient.js";
 
 interface DistributionRouter {
   routerManager: RouterManager;
@@ -56,7 +57,10 @@ export class RoomMediaCluster {
   // (cascade edges pipe from it) and the audio mode gate.
   private readonly videoProducerIds: Set<string> = new Set();
 
-
+  private readonly videoProducerByUser = new Map<
+    number,
+    mediasoup.types.Producer
+  >();
 
   private activeSpeakerDetector: { stop(): void } | null = null;
 
@@ -68,6 +72,10 @@ export class RoomMediaCluster {
 
   get supportsVideo(): boolean {
     return this.profile.supportsVideo;
+  }
+
+  get kind(): RoomKind {
+    return this.profile.kind;
   }
 
   // Public Accessors (RouterManager-compatible interface)
@@ -237,7 +245,8 @@ export class RoomMediaCluster {
    */
   async registerVideoProducer(
     producer: mediasoup.types.Producer,
-  ): Promise<void> {
+    userId: number,
+  ): Promise<mediasoup.types.Producer | undefined> {
     if (!this.sourceRouter) throw new Error("Cluster not initialized");
 
     this.sourceRouter.registerProducer(producer);
@@ -246,9 +255,34 @@ export class RoomMediaCluster {
     // a stale id would make every later distribution router fail to pipe it.
     producer.observer.on("close", () => {
       this.videoProducerIds.delete(producer.id);
+      // A displaced producer closing late must not drop its successor's entry.
+      if (this.videoProducerByUser.get(userId) === producer) {
+        this.videoProducerByUser.delete(userId);
+      }
     });
 
     await this.pipeProducerToAllDistributionRouters(producer.id);
+
+    // Closed while piping: its close handler already ran, so recording it
+    // now would leave a dead entry that displaces the user's live producer.
+    if (producer.closed) return undefined;
+
+    const previous = this.videoProducerByUser.get(userId);
+    this.videoProducerByUser.set(userId, producer);
+    return previous && !previous.closed ? previous : undefined;
+  }
+
+  getVideoProducerIdOf(userId: number): string | null {
+    const producer = this.videoProducerByUser.get(userId);
+    return producer && !producer.closed ? producer.id : null;
+  }
+
+  closeVideoProducerOf(userId: number): boolean {
+    const producer = this.videoProducerByUser.get(userId);
+    this.videoProducerByUser.delete(userId);
+    if (!producer || producer.closed) return false;
+    producer.close();
+    return true;
   }
 
   // False means "not known to be video", never "known to be audio": a
@@ -612,6 +646,7 @@ export class RoomMediaCluster {
     this.transportOwnership.clear();
     this.sourceProducerIds.clear();
     this.videoProducerIds.clear();
+    this.videoProducerByUser.clear();
     this.consumerOwnership.clear();
   }
 

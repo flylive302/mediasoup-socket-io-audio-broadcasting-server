@@ -440,7 +440,7 @@ describe("SEAT_RETENTION_GRACE_MS vs heartbeat window (ticket 02)", () => {
   });
 });
 
-describe("LIVESTREAM_VIDEO_ENABLED / LIVESTREAM_SPIKE_ROOM_IDS (video-rooms 01)", () => {
+describe("LIVESTREAM_VIDEO_ENABLED", () => {
   const original = { ...process.env };
 
   beforeEach(() => {
@@ -453,25 +453,20 @@ describe("LIVESTREAM_VIDEO_ENABLED / LIVESTREAM_SPIKE_ROOM_IDS (video-rooms 01)"
     vi.resetModules();
   });
 
-  it("is off with no spike Rooms when both are unset", async () => {
+  it("is off when unset", async () => {
     const { config } = await import("@src/config/index.js");
     expect(config.LIVESTREAM_VIDEO_ENABLED).toBe(false);
-    expect([...config.LIVESTREAM_SPIKE_ROOM_IDS]).toEqual([]);
   });
 
-  it("is off with no spike Rooms when both are empty", async () => {
+  it("is off when empty", async () => {
     process.env.LIVESTREAM_VIDEO_ENABLED = "";
-    process.env.LIVESTREAM_SPIKE_ROOM_IDS = "";
     const { config } = await import("@src/config/index.js");
     expect(config.LIVESTREAM_VIDEO_ENABLED).toBe(false);
-    expect([...config.LIVESTREAM_SPIKE_ROOM_IDS]).toEqual([]);
   });
 
-  it("parses a comma list, trimming blanks", async () => {
+  it('is on for "true"', async () => {
     process.env.LIVESTREAM_VIDEO_ENABLED = "true";
-    process.env.LIVESTREAM_SPIKE_ROOM_IDS = " 12, 34 ,,";
     const { config } = await import("@src/config/index.js");
     expect(config.LIVESTREAM_VIDEO_ENABLED).toBe(true);
-    expect([...config.LIVESTREAM_SPIKE_ROOM_IDS]).toEqual(["12", "34"]);
   });
 });

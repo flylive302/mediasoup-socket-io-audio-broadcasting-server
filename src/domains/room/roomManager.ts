@@ -8,10 +8,17 @@ import { RoomMediaCluster } from "@src/domains/media/roomMediaCluster.js";
 import { selectRoomMediaProfile } from "@src/domains/media/room-media-profile.js";
 import type { ClientLegHandle } from "@src/domains/media/routerManager.js";
 import { RoomStateRepository } from "./roomState.js";
-import { LaravelClient } from "@src/integrations/laravelClient.js";
+import {
+  LaravelClient,
+  type RoomKind,
+} from "@src/integrations/laravelClient.js";
 import { ActiveSpeakerDetector } from "@src/domains/media/activeSpeaker.js";
 import type { SeatRepository } from "@src/domains/seat/seat.repository.js";
-import { clearRoomOwner } from "@src/domains/seat/seat.owner.js";
+import {
+  clearRoomOwner,
+  primeRoomOwner,
+} from "@src/domains/seat/seat.owner.js";
+import { fetchRoomFacts } from "@src/integrations/laravel/room-facts.js";
 import { config } from "@src/config/index.js";
 import type { CascadeCoordinator } from "@src/domains/cascade/cascade-coordinator.js";
 import type { CascadeRelay } from "@src/domains/cascade/cascade-relay.js";
@@ -24,10 +31,12 @@ import type { ClientManager } from "@src/client/clientManager.js";
 import { evictShrunkSeats } from "./seat-shrink-eviction.js";
 import { cancelLuckyNumberRound } from "@src/domains/lucky-number/index.js";
 import { clearVideoPlayerForRoom } from "@src/domains/video-player/index.js";
+import { LivestreamRooms } from "@src/domains/livestream-video/livestream-rooms.js";
 
 export class RoomManager {
   private readonly rooms = new Map<string, RoomMediaCluster>();
   private readonly stateRepo: RoomStateRepository;
+  private readonly livestreamRooms: LivestreamRooms;
 
   // Track rooms being created to prevent race conditions
   private readonly creatingRooms = new Map<string, Promise<RoomMediaCluster>>();
@@ -58,6 +67,13 @@ export class RoomManager {
     private readonly seatRepository?: SeatRepository,
   ) {
     this.stateRepo = new RoomStateRepository(redis);
+    this.livestreamRooms = new LivestreamRooms({
+      emit: (roomId, count) =>
+        this.io.to(roomId).emit("room:viewerCount", { count }),
+      readCount: async (roomId) =>
+        (await this.stateRepo.get(roomId))?.participantCount ?? null,
+      isEdge: (roomId) => this.cascadeCoordinator?.isEdgeRoom(roomId) ?? false,
+    });
 
     this.workerManager.setOnWorkerDied((pid) => this.handleWorkerDeath(pid));
   }
@@ -376,6 +392,15 @@ export class RoomManager {
     }
   }
 
+  stopLivestreamRooms(): void {
+    this.livestreamRooms.stopAll();
+  }
+
+  // The Host of a Livestream Room this instance hosts; null for an Audio Room.
+  livestreamHostOf(roomId: string): string | null {
+    return this.livestreamRooms.hostUserId(roomId);
+  }
+
   getRoomCount(): number {
     return this.rooms.size;
   }
@@ -447,11 +472,13 @@ export class RoomManager {
   private async doCreateRoom(roomId: string): Promise<RoomMediaCluster> {
     logger.info({ roomId }, "Creating new room");
 
+    const facts = await this.resolveRoomFacts(roomId);
+
     // 1. Create RoomMediaCluster (handles its own worker selection)
     const cluster = new RoomMediaCluster(
       this.workerManager,
       logger,
-      selectRoomMediaProfile(roomId),
+      selectRoomMediaProfile(facts.kind),
     );
     await cluster.initialize();
 
@@ -536,7 +563,37 @@ export class RoomManager {
     this.rooms.set(roomId, cluster);
     this.syncRoomGauge();
 
+    if (facts.kind === "livestream" && facts.ownerId !== null) {
+      this.livestreamRooms.open(roomId, facts.ownerId);
+    }
+
     return cluster;
+  }
+
+  // Flag off: no Laravel call at all, so an Audio Room is created exactly as
+  // before. Flag on: a failed lookup degrades to an Audio Room, never fails
+  // room creation.
+  private async resolveRoomFacts(
+    roomId: string,
+  ): Promise<{ kind: RoomKind; ownerId: string | null }> {
+    if (!config.LIVESTREAM_VIDEO_ENABLED) {
+      return { kind: "audio", ownerId: null };
+    }
+    try {
+      const facts = await fetchRoomFacts(roomId, this.laravelClient);
+      primeRoomOwner(roomId, facts.ownerId);
+      return facts;
+    } catch (err) {
+      try {
+        logger.warn(
+          { roomId, err },
+          "Room kind lookup failed — creating as an Audio Room",
+        );
+      } catch {
+        // A throwing logger must not turn this fail-open path into a failed create.
+      }
+      return { kind: "audio", ownerId: null };
+    }
   }
 
   /**
@@ -572,6 +629,7 @@ export class RoomManager {
           );
           // Even if closeRoom fails, ensure we remove from local map
           this.rooms.delete(roomId);
+          this.livestreamRooms.close(roomId);
           this.syncRoomGauge();
         }),
       ),
@@ -601,6 +659,8 @@ export class RoomManager {
     }
 
     logger.info({ roomId, reason }, "Closing room");
+
+    this.livestreamRooms.close(roomId);
 
     // stop the HLS broadcast publisher before the cluster (and its
     // plain transports) go away, so no orphaned FFmpeg keeps encoding.
@@ -787,6 +847,7 @@ export class RoomManager {
     // Remove from the map first so a concurrent getRoom() can't hand out a
     // cluster that is mid-teardown.
     this.rooms.delete(roomId);
+    this.livestreamRooms.close(roomId);
     this.presenceTracker?.forget(roomId);
     // this path deliberately does NOT release the CAS owner key
     // (it belongs to the real origin), but the cache-only entry for this room

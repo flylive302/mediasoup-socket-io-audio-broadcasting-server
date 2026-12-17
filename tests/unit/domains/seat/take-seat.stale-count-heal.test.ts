@@ -44,6 +44,8 @@ function makeContext(opts: {
   return {
     context: {
       roomManager: {
+        // No local cluster: an Audio Room, so the Livestream seat gate passes.
+        getRoom: vi.fn().mockReturnValue(undefined),
         state: {
           get: vi.fn().mockResolvedValue(state),
           save: vi.fn().mockResolvedValue(undefined),

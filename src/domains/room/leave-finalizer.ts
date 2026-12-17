@@ -18,6 +18,7 @@ import { emitToRoom } from "@src/shared/room-emit.js";
 import { reactError } from "@src/shared/react-error.js";
 import { recordRedisDegradation } from "@src/shared/redis-degradation.js";
 import { dropLuckyNumberPick } from "@src/domains/lucky-number/index.js";
+import { announcesLeave } from "@src/domains/livestream-video/livestream-video.gates.js";
 import type { Socket } from "socket.io";
 import type { AppContext } from "@src/context.js";
 
@@ -147,7 +148,9 @@ export async function finalizeLeave(
       cascadeRelay,
     );
   }
-  emitToRoom(socket, roomId, "room:userLeft", { userId }, cascadeRelay);
+  if (announcesLeave(cluster?.kind, () => roomManager.livestreamHostOf(roomId), userId)) {
+    emitToRoom(socket, roomId, "room:userLeft", { userId }, cascadeRelay);
+  }
 
   // whether the seat was released or merely reserved, the
   // leaver is off their Seat for the rest of the round — drop the pick. A

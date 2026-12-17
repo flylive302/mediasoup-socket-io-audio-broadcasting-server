@@ -22,6 +22,8 @@ export interface ProducerOwnerClient {
 
 export interface ProducerRoomLike {
   getProducer(producerId: string): mediasoup.types.Producer | undefined;
+  // Optional: only a RoomMediaCluster tracks per-user video producers.
+  closeVideoProducerOf?(userId: number): boolean;
 }
 
 /**
@@ -38,6 +40,15 @@ export function closeAllUserProducers(
   room: ProducerRoomLike | undefined,
   logContext: Record<string, unknown> = {},
 ): void {
+  // Before the early return: a Host may hold only a video producer, which is
+  // never in `client.producers`.
+  if (room?.closeVideoProducerOf?.(userId)) {
+    logger.info(
+      { ...logContext, roomId, userId, source: "video" },
+      "Video producer closed on removal",
+    );
+  }
+
   if (client.producers.size === 0) return;
 
   for (const [source, producerId] of [...client.producers.entries()]) {

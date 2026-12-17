@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type * as mediasoup from "mediasoup";
 import type { RoomMediaCluster } from "@src/domains/media/roomMediaCluster.js";
+import type { RoomKind } from "@src/integrations/laravelClient.js";
 import { Errors } from "@src/shared/errors.js";
 import {
   codecMimeTypes,
@@ -10,7 +11,7 @@ import {
   getWorkers,
   opusRtpParameters,
   restoreLivestreamFlags,
-  setLivestreamFlags,
+  setLivestreamFlag,
   startWorkers,
   stopWorkers,
   vp8RtpParameters,
@@ -19,7 +20,7 @@ import {
   type World,
 } from "./harness.js";
 
-const SPIKE_ROOM = "1234567";
+const LIVE_ROOM = "1234567";
 const AUDIO_ROOM = "7654321";
 const SENDER_ID = 42;
 const WATCHER_ID = 77;
@@ -56,8 +57,8 @@ afterEach(async () => {
   restoreLivestreamFlags();
 });
 
-function newWorld(enabled: boolean, listed: string[]): World {
-  setLivestreamFlags(enabled, listed);
+function newWorld(enabled: boolean): World {
+  setLivestreamFlag(enabled);
   world = createWorld();
   return world;
 }
@@ -110,24 +111,26 @@ async function baselineAudioCaps(): Promise<string> {
   return caps;
 }
 
-async function spikeSetup() {
-  const w = newWorld(true, [SPIKE_ROOM]);
-  const cluster = await w.buildCluster(SPIKE_ROOM);
+// The sender is the Host: Room owner on Seat 0, Go Live verdict allowed (harness default).
+async function livestreamSetup() {
+  const w = newWorld(true);
+  const cluster = await w.buildCluster(LIVE_ROOM, "livestream");
+  w.setHost(LIVE_ROOM, SENDER_ID);
   const sender = w.addSocket({
     userId: SENDER_ID,
-    rooms: [SPIKE_ROOM],
+    rooms: [LIVE_ROOM],
     preseedProducers: true,
   });
-  const watcher = w.addSocket({ userId: WATCHER_ID, rooms: [SPIKE_ROOM] });
+  const watcher = w.addSocket({ userId: WATCHER_ID, rooms: [LIVE_ROOM] });
   return { w, cluster, sender, watcher };
 }
 
-describe("camera spike flag unset", () => {
-  it("gives a listed Room no video codec on source or distribution routers", async () => {
-    const w = newWorld(false, [SPIKE_ROOM]);
-    const cluster = await w.buildCluster(SPIKE_ROOM);
-    const watcher = w.addSocket({ userId: WATCHER_ID, rooms: [SPIKE_ROOM] });
-    await createTransport(watcher, SPIKE_ROOM, "consumer");
+describe("LIVESTREAM_VIDEO_ENABLED unset", () => {
+  it("gives a Livestream Room no video codec on source or distribution routers", async () => {
+    const w = newWorld(false);
+    const cluster = await w.buildCluster(LIVE_ROOM, "livestream");
+    const watcher = w.addSocket({ userId: WATCHER_ID, rooms: [LIVE_ROOM] });
+    await createTransport(watcher, LIVE_ROOM, "consumer");
 
     const source = cluster.router!.rtpCapabilities;
     const dist = distributionRouterCaps(cluster);
@@ -137,16 +140,17 @@ describe("camera spike flag unset", () => {
   });
 
   it("refuses video:produce and video:consume with valid payloads", async () => {
-    const w = newWorld(false, [SPIKE_ROOM]);
-    const cluster = await w.buildCluster(SPIKE_ROOM);
-    const sender = w.addSocket({ userId: SENDER_ID, rooms: [SPIKE_ROOM] });
-    const transportId = await createTransport(sender, SPIKE_ROOM, "producer");
+    const w = newWorld(false);
+    const cluster = await w.buildCluster(LIVE_ROOM, "livestream");
+    w.setHost(LIVE_ROOM, SENDER_ID);
+    const sender = w.addSocket({ userId: SENDER_ID, rooms: [LIVE_ROOM] });
+    const transportId = await createTransport(sender, LIVE_ROOM, "producer");
 
-    const produce = await produceVideo(sender, SPIKE_ROOM, transportId);
+    const produce = await produceVideo(sender, LIVE_ROOM, transportId);
     const consume = await consumeVideo(
       sender,
       cluster,
-      SPIKE_ROOM,
+      LIVE_ROOM,
       randomUUID(),
       randomUUID(),
     );
@@ -168,12 +172,13 @@ describe("camera spike flag unset", () => {
 
 describe("Audio Rooms stay byte-identical to today", () => {
   it.each([
-    ["flag off", false],
-    ["flag on, Room not listed", true],
-  ])("source and distribution caps match today's list (%s)", async (_n, enabled) => {
+    ["flag off, kind audio", false, "audio"],
+    ["flag off, kind livestream", false, "livestream"],
+    ["flag on, kind audio", true, "audio"],
+  ] as const)("source and distribution caps match today's list (%s)", async (_n, enabled, kind) => {
     const baseline = await baselineAudioCaps();
-    const w = newWorld(enabled, [SPIKE_ROOM]);
-    const cluster = await w.buildCluster(AUDIO_ROOM);
+    const w = newWorld(enabled);
+    const cluster = await w.buildCluster(AUDIO_ROOM, kind);
     const watcher = w.addSocket({ userId: WATCHER_ID, rooms: [AUDIO_ROOM] });
     await createTransport(watcher, AUDIO_ROOM, "consumer");
 
@@ -182,42 +187,46 @@ describe("Audio Rooms stay byte-identical to today", () => {
   });
 });
 
-describe("spike Room media profile", () => {
+describe("Livestream Room media profile", () => {
   it("offers exactly opus, VP8 and rtx on source and distribution routers", async () => {
-    const w = newWorld(true, [SPIKE_ROOM]);
-    const spike = await w.buildCluster(SPIKE_ROOM);
-    const audio = await w.buildCluster(AUDIO_ROOM);
+    const w = newWorld(true);
+    const live = await w.buildCluster(LIVE_ROOM, "livestream");
+    const audio = await w.buildCluster(AUDIO_ROOM, "audio");
     const watcher = w.addSocket({
       userId: WATCHER_ID,
-      rooms: [SPIKE_ROOM, AUDIO_ROOM],
+      rooms: [LIVE_ROOM, AUDIO_ROOM],
     });
-    await createTransport(watcher, SPIKE_ROOM, "consumer");
+    await createTransport(watcher, LIVE_ROOM, "consumer");
     await createTransport(watcher, AUDIO_ROOM, "consumer");
 
     const expected = ["audio/opus", "video/VP8", "video/rtx"].sort();
-    const spikeCaps = [
-      spike.router!.rtpCapabilities,
-      distributionRouterCaps(spike),
+    const liveCaps = [
+      live.router!.rtpCapabilities,
+      distributionRouterCaps(live),
     ];
     const audioCaps = [
       audio.router!.rtpCapabilities,
       distributionRouterCaps(audio),
     ];
-    for (const [i, caps] of spikeCaps.entries()) {
+    for (const [i, caps] of liveCaps.entries()) {
       expect(codecMimeTypes(caps).sort()).toEqual(expected);
-      const spikeOpus = caps.codecs!.find((c) => c.mimeType === "audio/opus");
+      const liveOpus = caps.codecs!.find((c) => c.mimeType === "audio/opus");
       const audioOpus = audioCaps[i]!.codecs!.find(
         (c) => c.mimeType === "audio/opus",
       );
-      expect(spikeOpus).toEqual(audioOpus);
+      expect(liveOpus).toEqual(audioOpus);
     }
   });
 });
 
 describe("transport ingress cap per Room", () => {
-  async function ingressCap(roomId: string, type: "producer" | "consumer") {
-    const w = newWorld(true, [SPIKE_ROOM]);
-    const cluster = await w.buildCluster(roomId);
+  async function ingressCap(
+    roomId: string,
+    kind: RoomKind,
+    type: "producer" | "consumer",
+  ) {
+    const w = newWorld(true);
+    const cluster = await w.buildCluster(roomId, kind);
     const s = w.addSocket({ userId: SENDER_ID, rooms: [roomId] });
     const transportId = await createTransport(s, roomId, type);
     const [stats] = await cluster.getTransport(transportId)!.getStats();
@@ -227,48 +236,49 @@ describe("transport ingress cap per Room", () => {
   it.each(["producer", "consumer"] as const)(
     "an Audio Room %s transport keeps the 256 kbps cap",
     async (type) => {
-      expect(await ingressCap(AUDIO_ROOM, type)).toBe(256_000);
+      expect(await ingressCap(AUDIO_ROOM, "audio", type)).toBe(256_000);
     },
   );
 
   it.each(["producer", "consumer"] as const)(
-    "a spike Room %s transport gets 3 Mbps",
+    "a Livestream Room %s transport gets 3 Mbps",
     async (type) => {
-      expect(await ingressCap(SPIKE_ROOM, type)).toBe(3_000_000);
+      expect(await ingressCap(LIVE_ROOM, "livestream", type)).toBe(3_000_000);
     },
   );
 });
 
-describe("video events refuse outside the allowed Rooms", () => {
-  it("refuses both events when the flag is on but the Room is not listed", async () => {
-    const w = newWorld(true, ["999"]);
-    const cluster = await w.buildCluster(SPIKE_ROOM);
-    const sender = w.addSocket({ userId: SENDER_ID, rooms: [SPIKE_ROOM] });
-    const transportId = await createTransport(sender, SPIKE_ROOM, "producer");
+describe("video events refuse outside Livestream Rooms", () => {
+  it("refuses both events when the flag is on but the Room is kind audio", async () => {
+    const w = newWorld(true);
+    const cluster = await w.buildCluster(AUDIO_ROOM, "audio");
+    w.setHost(AUDIO_ROOM, SENDER_ID);
+    const sender = w.addSocket({ userId: SENDER_ID, rooms: [AUDIO_ROOM] });
+    const transportId = await createTransport(sender, AUDIO_ROOM, "producer");
 
-    const produce = await produceVideo(sender, SPIKE_ROOM, transportId);
+    const produce = await produceVideo(sender, AUDIO_ROOM, transportId);
     const consume = await consumeVideo(
       sender,
       cluster,
-      SPIKE_ROOM,
+      AUDIO_ROOM,
       randomUUID(),
       randomUUID(),
     );
 
-    expect(produce.error).toBe(Errors.LIVESTREAM_VIDEO_DISABLED);
-    expect(consume.error).toBe(Errors.LIVESTREAM_VIDEO_DISABLED);
+    expect(produce.error).toBe(Errors.NOT_LIVESTREAM_ROOM);
+    expect(consume.error).toBe(Errors.NOT_LIVESTREAM_ROOM);
   });
 
   it("refuses both events on an edge Room", async () => {
-    const { w, cluster, sender } = await spikeSetup();
-    const transportId = await createTransport(sender, SPIKE_ROOM, "producer");
+    const { w, cluster, sender } = await livestreamSetup();
+    const transportId = await createTransport(sender, LIVE_ROOM, "producer");
     w.setCascadeCoordinator({ isEdgeRoom: () => true });
 
-    const produce = await produceVideo(sender, SPIKE_ROOM, transportId);
+    const produce = await produceVideo(sender, LIVE_ROOM, transportId);
     const consume = await consumeVideo(
       sender,
       cluster,
-      SPIKE_ROOM,
+      LIVE_ROOM,
       randomUUID(),
       randomUUID(),
     );
@@ -278,10 +288,10 @@ describe("video events refuse outside the allowed Rooms", () => {
   });
 
   it("refuses video:produce from a socket that has not joined the Room", async () => {
-    const { w, sender } = await spikeSetup();
+    const { w, sender } = await livestreamSetup();
     const outsider = w.addSocket({ userId: 99, rooms: [] });
 
-    const ack = await produceVideo(outsider, SPIKE_ROOM, randomUUID());
+    const ack = await produceVideo(outsider, LIVE_ROOM, randomUUID());
 
     expect(sender).toBeDefined();
     expect(ack).toEqual({ success: false, error: "Not in room" });
@@ -290,27 +300,27 @@ describe("video events refuse outside the allowed Rooms", () => {
 
 describe("camera video end to end through a distribution router", () => {
   async function produceAndConsume(simulcast: boolean) {
-    const { w, cluster, sender, watcher } = await spikeSetup();
+    const { w, cluster, sender, watcher } = await livestreamSetup();
     const producerTransportId = await createTransport(
       sender,
-      SPIKE_ROOM,
+      LIVE_ROOM,
       "producer",
     );
     const produced = await produceVideo(
       sender,
-      SPIKE_ROOM,
+      LIVE_ROOM,
       producerTransportId,
       simulcast ? vp8SimulcastRtpParameters() : vp8RtpParameters(),
     );
     const watcherTransportId = await createTransport(
       watcher,
-      SPIKE_ROOM,
+      LIVE_ROOM,
       "consumer",
     );
     const consumed = await consumeVideo(
       watcher,
       cluster,
-      SPIKE_ROOM,
+      LIVE_ROOM,
       watcherTransportId,
       produced.data?.id,
     );
@@ -334,7 +344,7 @@ describe("camera video end to end through a distribution router", () => {
     expect(r.sender.events).toContainEqual(
       expect.objectContaining({
         event: "video:newProducer",
-        room: SPIKE_ROOM,
+        room: LIVE_ROOM,
         data: {
           producerId: r.produced.data.id,
           userId: String(SENDER_ID),
@@ -349,7 +359,7 @@ describe("camera video end to end through a distribution router", () => {
     expect(new Set(r.cluster.getWorkerPids()).size).toBe(2);
 
     const resumed = await r.watcher.call("consumer:resume", {
-      roomId: SPIKE_ROOM,
+      roomId: LIVE_ROOM,
       consumerId: r.consumed.data.id,
     });
     expect(resumed).toEqual({ success: true });
@@ -389,7 +399,7 @@ describe("camera video end to end through a distribution router", () => {
         r.sender.events.find((e) => e.event === "video:producerClosed"),
       )
       .toMatchObject({
-        room: SPIKE_ROOM,
+        room: LIVE_ROOM,
         data: { producerId, userId: String(SENDER_ID) },
       });
     expect(r.cluster.getProducer(producerId)).toBeUndefined();
@@ -398,15 +408,15 @@ describe("camera video end to end through a distribution router", () => {
 
 describe("video:consume on a non-video producer", () => {
   it("acks Cannot consume for an audio producer id", async () => {
-    const { w, cluster, sender, watcher } = await spikeSetup();
+    const { w, cluster, sender, watcher } = await livestreamSetup();
     const producerTransportId = await createTransport(
       sender,
-      SPIKE_ROOM,
+      LIVE_ROOM,
       "producer",
     );
     const watcherTransportId = await createTransport(
       watcher,
-      SPIKE_ROOM,
+      LIVE_ROOM,
       "consumer",
     );
     const audio = await cluster
@@ -417,7 +427,7 @@ describe("video:consume on a non-video producer", () => {
     const ack = await consumeVideo(
       watcher,
       cluster,
-      SPIKE_ROOM,
+      LIVE_ROOM,
       watcherTransportId,
       audio.id,
     );
@@ -427,23 +437,23 @@ describe("video:consume on a non-video producer", () => {
   });
 });
 
-async function spikeWithVideoAndAudio() {
-  const s = await spikeSetup();
+async function livestreamWithVideoAndAudio() {
+  const s = await livestreamSetup();
   const producerTransportId = await createTransport(
     s.sender,
-    SPIKE_ROOM,
+    LIVE_ROOM,
     "producer",
   );
-  const video = await produceVideo(s.sender, SPIKE_ROOM, producerTransportId);
+  const video = await produceVideo(s.sender, LIVE_ROOM, producerTransportId);
   const audio = await s.sender.call("audio:produce", {
-    roomId: SPIKE_ROOM,
+    roomId: LIVE_ROOM,
     transportId: producerTransportId,
     kind: "audio",
     rtpParameters: opusRtpParameters(),
   });
   const watcherTransportId = await createTransport(
     s.watcher,
-    SPIKE_ROOM,
+    LIVE_ROOM,
     "consumer",
   );
   expect(video.success).toBe(true);
@@ -464,7 +474,7 @@ function consumeAudio(
   producerId: string,
 ) {
   return s.call("audio:consume", {
-    roomId: SPIKE_ROOM,
+    roomId: LIVE_ROOM,
     transportId,
     producerId,
     rtpCapabilities: cluster.router!.rtpCapabilities,
@@ -473,7 +483,7 @@ function consumeAudio(
 
 describe("audio:consume keeps video off the audio path", () => {
   it("refuses a video producer id with Cannot consume and opens no audio leg", async () => {
-    const r = await spikeWithVideoAndAudio();
+    const r = await livestreamWithVideoAndAudio();
     const legsBefore = r.cluster.listClientLegs().length;
 
     const ack = await consumeAudio(
@@ -488,7 +498,7 @@ describe("audio:consume keeps video off the audio path", () => {
   });
 
   it("still consumes an audio producer with a client leg, as before", async () => {
-    const r = await spikeWithVideoAndAudio();
+    const r = await livestreamWithVideoAndAudio();
 
     const ack = await consumeAudio(
       r.watcher,
@@ -504,7 +514,7 @@ describe("audio:consume keeps video off the audio path", () => {
   });
 
   it("still consumes an audio producer the source router cannot see (piped from elsewhere)", async () => {
-    const r = await spikeWithVideoAndAudio();
+    const r = await livestreamWithVideoAndAudio();
     const spy = vi.spyOn(r.cluster, "getProducer").mockReturnValue(undefined);
 
     const ack = await consumeAudio(
@@ -535,21 +545,21 @@ function closeTransportBefore(
 
 describe("video handlers when the transport closes mid-request", () => {
   it("video:produce answers TRANSPORT_NOT_FOUND", async () => {
-    const { cluster, sender } = await spikeSetup();
-    const transportId = await createTransport(sender, SPIKE_ROOM, "producer");
+    const { cluster, sender } = await livestreamSetup();
+    const transportId = await createTransport(sender, LIVE_ROOM, "producer");
     closeTransportBefore(
       cluster.getTransport(transportId) as mediasoup.types.WebRtcTransport,
       "produce",
     );
 
-    const ack = await produceVideo(sender, SPIKE_ROOM, transportId);
+    const ack = await produceVideo(sender, LIVE_ROOM, transportId);
 
     expect(ack).toEqual({ success: false, error: Errors.TRANSPORT_NOT_FOUND });
     expect(sender.events.some((e) => e.event === "video:newProducer")).toBe(false);
   });
 
   it("video:consume answers TRANSPORT_NOT_FOUND", async () => {
-    const r = await spikeWithVideoAndAudio();
+    const r = await livestreamWithVideoAndAudio();
     closeTransportBefore(
       r.cluster.getTransport(r.watcherTransportId) as mediasoup.types.WebRtcTransport,
       "consume",
@@ -558,7 +568,7 @@ describe("video handlers when the transport closes mid-request", () => {
     const ack = await consumeVideo(
       r.watcher,
       r.cluster,
-      SPIKE_ROOM,
+      LIVE_ROOM,
       r.watcherTransportId,
       r.videoId,
     );
@@ -574,10 +584,10 @@ describe("audio self mute / unmute keep video off the audio path", () => {
   it.each(["audio:selfMute", "audio:selfUnmute"])(
     "%s refuses a video producer id and tells nobody",
     async (event) => {
-      const r = await spikeWithVideoAndAudio();
+      const r = await livestreamWithVideoAndAudio();
 
       const ack = await r.sender.call(event, {
-        roomId: SPIKE_ROOM,
+        roomId: LIVE_ROOM,
         producerId: r.videoId,
       });
 
@@ -588,8 +598,8 @@ describe("audio self mute / unmute keep video off the audio path", () => {
   );
 
   it("still pauses, then resumes, an audio producer and tells the Room", async () => {
-    const r = await spikeWithVideoAndAudio();
-    const payload = { roomId: SPIKE_ROOM, producerId: r.audioId };
+    const r = await livestreamWithVideoAndAudio();
+    const payload = { roomId: LIVE_ROOM, producerId: r.audioId };
     const consumed = await consumeAudio(
       r.watcher,
       r.cluster,
@@ -611,13 +621,13 @@ describe("audio self mute / unmute keep video off the audio path", () => {
       {
         event: "seat:userMuted",
         via: "nsp.to",
-        room: SPIKE_ROOM,
+        room: LIVE_ROOM,
         data: { userId: SENDER_ID, isMuted: true, selfMuted: true },
       },
       {
         event: "seat:userMuted",
         via: "nsp.to",
-        room: SPIKE_ROOM,
+        room: LIVE_ROOM,
         data: { userId: SENDER_ID, isMuted: false, selfMuted: true },
       },
     ]);

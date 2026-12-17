@@ -48,8 +48,14 @@ export const Errors = {
   /** The media slot is held by another user; ack `data: { heldBy, userId }`. */
   MEDIA_SLOT_BUSY: "media_slot_busy",
 
-  /** Camera video spike: flag off, Room not on the spike list, or an edge Room. */
+  /** Camera video: flag off, or an edge Room (video never crosses instances). */
   LIVESTREAM_VIDEO_DISABLED: "livestream_video_disabled",
+  /** A Livestream event in an Audio Room. */
+  NOT_LIVESTREAM_ROOM: "not_livestream_room",
+  /** Not the Room owner, or not on Seat 0. */
+  NOT_HOST: "not_host",
+  /** The Go Live lookup did not answer a clean 200; refused, safe to retry. */
+  GO_LIVE_CHECK_FAILED: "go_live_check_failed",
 
   SEAT_TAKEN: "Seat is already taken",
   SEAT_LOCKED: "Seat is locked",

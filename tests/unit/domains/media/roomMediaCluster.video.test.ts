@@ -17,6 +17,7 @@ import { RouterManager } from "@src/domains/media/routerManager.js";
 import { AUDIO_ROOM_MEDIA_PROFILE } from "@src/domains/media/room-media-profile.js";
 
 const spikeProfile = {
+  kind: "livestream" as const,
   mediaCodecs: [],
   maxIncomingBitrate: 3_000_000,
   supportsVideo: true,
@@ -62,6 +63,9 @@ function mockVideoProducer(id: string) {
       this.closed = true;
       closeHandlers.forEach((h) => h());
     },
+    close: vi.fn(function (this: { fireClose(): void }) {
+      this.fireClose();
+    }),
   };
 }
 
@@ -101,6 +105,7 @@ describe("RoomMediaCluster — room media profile", () => {
     expect(calls[0][3]).toBe(spikeProfile);
     expect(calls[1][3]).toBe(spikeProfile);
     expect(cluster.supportsVideo).toBe(true);
+    expect(cluster.kind).toBe("livestream");
   });
 
   it("defaults to the Audio Room profile", async () => {
@@ -112,6 +117,7 @@ describe("RoomMediaCluster — room media profile", () => {
     expect(calls[0][3]).toBe(AUDIO_ROOM_MEDIA_PROFILE);
     expect(calls[1][3]).toBe(AUDIO_ROOM_MEDIA_PROFILE);
     expect(cluster.supportsVideo).toBe(false);
+    expect(cluster.kind).toBe("audio");
   });
 });
 
@@ -124,7 +130,7 @@ describe("RoomMediaCluster.registerVideoProducer", () => {
     const listenerTransport = await cluster.createWebRtcTransport(false);
     const producer = mockVideoProducer("v-1");
 
-    await cluster.registerVideoProducer(producer as AnyMock);
+    await cluster.registerVideoProducer(producer as AnyMock, 1);
 
     expect(source.registerProducer).toHaveBeenCalledWith(producer);
     expect(source.router.pipeToRouter).toHaveBeenCalledWith(
@@ -147,7 +153,7 @@ describe("RoomMediaCluster.registerVideoProducer", () => {
       appData: { userId: 1 },
     });
 
-    await cluster.registerVideoProducer(mockVideoProducer("v-1") as AnyMock);
+    await cluster.registerVideoProducer(mockVideoProducer("v-1") as AnyMock, 1);
 
     expect(cluster.getSourceProducers()).toEqual([]);
     expect(cluster.getResumedAudioProducerCount()).toBe(0);
@@ -156,7 +162,7 @@ describe("RoomMediaCluster.registerVideoProducer", () => {
   it("pipes a live video producer to a distribution router created later", async () => {
     const { cluster, source, dist } = setup(spikeProfile);
     await cluster.initialize();
-    await cluster.registerVideoProducer(mockVideoProducer("v-1") as AnyMock);
+    await cluster.registerVideoProducer(mockVideoProducer("v-1") as AnyMock, 1);
 
     await cluster.createWebRtcTransport(false);
 
@@ -169,7 +175,7 @@ describe("RoomMediaCluster.registerVideoProducer", () => {
     const { cluster } = setup(spikeProfile);
     await cluster.initialize();
     await cluster.registerProducer(mockVideoProducer("a-1") as AnyMock);
-    await cluster.registerVideoProducer(mockVideoProducer("v-1") as AnyMock);
+    await cluster.registerVideoProducer(mockVideoProducer("v-1") as AnyMock, 1);
 
     await cluster.createWebRtcTransport(false);
 
@@ -184,7 +190,7 @@ describe("RoomMediaCluster.registerVideoProducer", () => {
     await cluster.initialize();
     const video = mockVideoProducer("v-1");
     await cluster.registerProducer(mockVideoProducer("a-1") as AnyMock);
-    await cluster.registerVideoProducer(video as AnyMock);
+    await cluster.registerVideoProducer(video as AnyMock, 1);
 
     expect(cluster.isVideoProducer("v-1")).toBe(true);
     expect(cluster.isVideoProducer("a-1")).toBe(false);
@@ -197,11 +203,143 @@ describe("RoomMediaCluster.registerVideoProducer", () => {
     const { cluster, source } = setup(spikeProfile);
     await cluster.initialize();
     const producer = mockVideoProducer("v-1");
-    await cluster.registerVideoProducer(producer as AnyMock);
+    await cluster.registerVideoProducer(producer as AnyMock, 1);
 
     producer.fireClose();
     await cluster.createWebRtcTransport(false);
 
     expect(source.router.pipeToRouter).not.toHaveBeenCalled();
+  });
+});
+
+describe("RoomMediaCluster — one tracked video producer per user", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  async function ready() {
+    const h = setup(spikeProfile);
+    await h.cluster.initialize();
+    return h;
+  }
+
+  it("returns nothing on a user's first register", async () => {
+    const { cluster } = await ready();
+
+    const displaced = await cluster.registerVideoProducer(
+      mockVideoProducer("v-1") as AnyMock,
+      7,
+    );
+
+    expect(displaced).toBeUndefined();
+    expect(cluster.getVideoProducerIdOf(7)).toBe("v-1");
+  });
+
+  it("hands back the user's previous producer, still open, and tracks the new one", async () => {
+    const { cluster } = await ready();
+    const first = mockVideoProducer("v-1");
+    await cluster.registerVideoProducer(first as AnyMock, 7);
+
+    const displaced = await cluster.registerVideoProducer(
+      mockVideoProducer("v-2") as AnyMock,
+      7,
+    );
+
+    expect(displaced).toBe(first);
+    expect(first.close).not.toHaveBeenCalled();
+    expect(first.closed).toBe(false);
+    expect(cluster.getVideoProducerIdOf(7)).toBe("v-2");
+  });
+
+  it("does not displace another user's producer", async () => {
+    const { cluster } = await ready();
+    await cluster.registerVideoProducer(mockVideoProducer("v-1") as AnyMock, 7);
+
+    const displaced = await cluster.registerVideoProducer(
+      mockVideoProducer("v-2") as AnyMock,
+      8,
+    );
+
+    expect(displaced).toBeUndefined();
+    expect(cluster.getVideoProducerIdOf(7)).toBe("v-1");
+    expect(cluster.getVideoProducerIdOf(8)).toBe("v-2");
+  });
+
+  it("returns nothing for a producer closed while piping and keeps the previous entry", async () => {
+    const { cluster, source } = await ready();
+    await cluster.createWebRtcTransport(false);
+    await cluster.registerVideoProducer(mockVideoProducer("v-1") as AnyMock, 7);
+    const late = mockVideoProducer("v-2");
+    source.router.pipeToRouter.mockImplementationOnce(async () => {
+      late.fireClose();
+      return { pipeProducer: { id: "piped-late", on: vi.fn() } };
+    });
+
+    const displaced = await cluster.registerVideoProducer(late as AnyMock, 7);
+
+    expect(displaced).toBeUndefined();
+    expect(cluster.getVideoProducerIdOf(7)).toBe("v-1");
+  });
+
+  it("leaves the per-user entry alone when piping throws", async () => {
+    const { cluster, source } = await ready();
+    await cluster.createWebRtcTransport(false);
+    await cluster.registerVideoProducer(mockVideoProducer("v-1") as AnyMock, 7);
+    source.router.pipeToRouter.mockRejectedValue(
+      new Error("handler already exists"),
+    );
+
+    await expect(
+      cluster.registerVideoProducer(mockVideoProducer("v-2") as AnyMock, 7),
+    ).rejects.toThrow("already exists");
+
+    expect(cluster.getVideoProducerIdOf(7)).toBe("v-1");
+  });
+
+  it("forgets a tracked producer once it closes", async () => {
+    const { cluster } = await ready();
+    const producer = mockVideoProducer("v-1");
+    await cluster.registerVideoProducer(producer as AnyMock, 7);
+
+    producer.fireClose();
+
+    expect(cluster.getVideoProducerIdOf(7)).toBeNull();
+  });
+
+  it("closing a displaced producer does not clear the newer entry", async () => {
+    const { cluster } = await ready();
+    await cluster.registerVideoProducer(mockVideoProducer("v-1") as AnyMock, 7);
+    const displaced = await cluster.registerVideoProducer(
+      mockVideoProducer("v-2") as AnyMock,
+      7,
+    );
+
+    (displaced as AnyMock).fireClose();
+
+    expect(cluster.getVideoProducerIdOf(7)).toBe("v-2");
+  });
+
+  it("closeVideoProducerOf closes the user's producer and reports it", async () => {
+    const { cluster } = await ready();
+    const producer = mockVideoProducer("v-1");
+    await cluster.registerVideoProducer(producer as AnyMock, 7);
+
+    expect(cluster.closeVideoProducerOf(7)).toBe(true);
+    expect(producer.close).toHaveBeenCalledOnce();
+    expect(cluster.getVideoProducerIdOf(7)).toBeNull();
+    expect(cluster.closeVideoProducerOf(7)).toBe(false);
+  });
+
+  it("closeVideoProducerOf is false for a user with no video producer", async () => {
+    const { cluster } = await ready();
+
+    expect(cluster.closeVideoProducerOf(7)).toBe(false);
+  });
+
+  it("close() forgets every user's video producer", async () => {
+    const { cluster } = await ready();
+    await cluster.registerVideoProducer(mockVideoProducer("v-1") as AnyMock, 7);
+
+    await cluster.close();
+
+    expect(cluster.getVideoProducerIdOf(7)).toBeNull();
   });
 });
