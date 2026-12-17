@@ -36,6 +36,8 @@ const ROLE_CACHE_TTL_MS = 30_000;
 const ROLE_CACHE_MAX_SIZE = 5_000;
 const ROLE_CACHE_PRUNE_INTERVAL_MS = 60_000;
 
+export type RoomKind = "audio" | "livestream";
+
 export class LaravelClient {
   private readonly roleCache = new Map<
     string,
@@ -373,9 +375,11 @@ export class LaravelClient {
    * Fetch room metadata (including owner_id and, when the backend exposes it,
    * the owner-configured max_seats — room-battery-perf/05 authoritative refetch).
    */
-  async getRoomData(
-    roomId: string,
-  ): Promise<{ owner_id: number; max_seats: number | null }> {
+  async getRoomData(roomId: string): Promise<{
+    owner_id: number;
+    max_seats: number | null;
+    kind: RoomKind;
+  }> {
     const response = await this.get(`/api/v1/internal/rooms/${roomId}`);
 
     if (!response.ok) {
@@ -427,7 +431,11 @@ export class LaravelClient {
         ? maxSeatsRaw
         : null;
 
-    return { owner_id: ownerId, max_seats: maxSeats };
+    // Old backend has no kind; anything but a known value falls back to audio.
+    const kindRaw = (parsed as { kind?: unknown }).kind;
+    const kind: RoomKind = kindRaw === "livestream" ? "livestream" : "audio";
+
+    return { owner_id: ownerId, max_seats: maxSeats, kind };
   }
 
   /**
