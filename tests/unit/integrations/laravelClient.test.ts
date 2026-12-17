@@ -396,3 +396,37 @@ describe("LaravelClient — repinRooms (room-pin-owner-mismatch/01)", () => {
     });
   });
 });
+
+describe("LaravelClient — getRoomData kind", () => {
+  let client: LaravelClient;
+
+  beforeEach(() => {
+    client = new LaravelClient(createLogger());
+  });
+
+  afterEach(() => {
+    client.stopPruner();
+    vi.unstubAllGlobals();
+  });
+
+  it.each([
+    [{ kind: "livestream" }, "livestream"],
+    [{ kind: "audio" }, "audio"],
+    [{}, "audio"],
+    [{ kind: "video" }, "audio"],
+    [{ kind: 1 }, "audio"],
+  ])("reads kind tolerantly: %j -> %s", async (extra, expected) => {
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValue(
+          jsonResponse(200, { owner_id: 1, max_seats: null, ...extra }),
+        ),
+    );
+
+    const room = await client.getRoomData("42");
+
+    expect(room.kind).toBe(expected);
+  });
+});
