@@ -38,6 +38,10 @@ const ROLE_CACHE_PRUNE_INTERVAL_MS = 60_000;
 
 export type RoomKind = "audio" | "livestream";
 
+export type GoLiveVerdict =
+  | { allowed: true; code: null }
+  | { allowed: false; code: string };
+
 export class LaravelClient {
   private readonly roleCache = new Map<
     string,
@@ -212,7 +216,10 @@ export class LaravelClient {
     }
   }
 
-  private async get(endpoint: string): Promise<Response> {
+  private async get(
+    endpoint: string,
+    timeoutMs: number = config.LARAVEL_API_TIMEOUT_MS,
+  ): Promise<Response> {
     const url = `${config.LARAVEL_API_URL}${endpoint}`;
     const metricsLabel = metricsEndpointLabel(endpoint);
     const startedAt = Date.now();
@@ -220,7 +227,7 @@ export class LaravelClient {
     const controller = new AbortController();
     const timeoutId = setTimeout(
       () => controller.abort(),
-      config.LARAVEL_API_TIMEOUT_MS,
+      timeoutMs,
     );
 
     try {
@@ -386,31 +393,11 @@ export class LaravelClient {
       throw new Error(`Failed to fetch room data: ${response.statusText}`);
     }
 
-    const rawBody = await response.text();
-    const sanitizedBody = this.sanitizeBody(rawBody);
-
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(rawBody);
-    } catch (error) {
-      this.logger.debug(
-        { status: response.status, bodyPreview: sanitizedBody },
-        "Laravel getRoomData response body (sanitized)",
-      );
-      throw new Error(
-        `Failed to parse room data JSON (status ${response.status}): ${String(error)}. Body preview: ${sanitizedBody}`,
-      );
-    }
-
-    if (typeof parsed !== "object" || parsed === null) {
-      this.logger.debug(
-        { status: response.status, bodyPreview: sanitizedBody },
-        "Laravel getRoomData response body (sanitized)",
-      );
-      throw new Error(
-        `Invalid room data shape (status ${response.status}): expected object. Body preview: ${sanitizedBody}`,
-      );
-    }
+    const { body: parsed, preview: sanitizedBody } = await this.readJsonObject(
+      response,
+      "getRoomData",
+      "room data",
+    );
 
     const ownerId = (parsed as { owner_id?: unknown }).owner_id;
     if (typeof ownerId !== "number" || !Number.isFinite(ownerId)) {
@@ -563,6 +550,41 @@ export class LaravelClient {
     };
   }
 
+  /**
+   * May this user send picture in this Room? Fails closed: throws on anything but a
+   * clean 200 with a valid body, so the caller must treat a throw as a refusal.
+   * `code` is passed through unvalidated; Laravel owns the code list.
+   */
+  async getGoLiveVerdict(
+    roomId: string,
+    userId: string,
+    timeoutMs?: number,
+  ): Promise<GoLiveVerdict> {
+    const response = await this.get(
+      `/api/v1/internal/rooms/${encodeURIComponent(roomId)}/go-live/${encodeURIComponent(userId)}`,
+      timeoutMs,
+    );
+
+    if (response.status !== 200) {
+      throw new Error(`Go Live lookup failed: status ${response.status}`);
+    }
+
+    const { body, preview } = await this.readJsonObject(
+      response,
+      "getGoLiveVerdict",
+      "Go Live lookup",
+    );
+
+    const { allowed, code } = body as { allowed?: unknown; code?: unknown };
+    if (allowed === true && code === null) {
+      return { allowed: true, code: null };
+    }
+    if (allowed === false && typeof code === "string" && code !== "") {
+      return { allowed: false, code };
+    }
+    throw new Error(`Go Live lookup has an invalid shape. Body preview: ${preview}`);
+  }
+
   async getMemberRole(
     roomId: string,
     userId: string,
@@ -630,6 +652,41 @@ export class LaravelClient {
       }
     }
     return role === "owner" || role === "admin";
+  }
+
+  // Throws with a sanitized body preview when the body is not a JSON object.
+  private async readJsonObject(
+    response: Response,
+    method: string,
+    what: string,
+  ): Promise<{ body: object; preview: string }> {
+    const rawBody = await response.text();
+    const preview = this.sanitizeBody(rawBody);
+
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(rawBody);
+    } catch (error) {
+      this.logger.debug(
+        { status: response.status, bodyPreview: preview },
+        `Laravel ${method} response body (sanitized)`,
+      );
+      throw new Error(
+        `Failed to parse ${what} JSON (status ${response.status}): ${String(error)}. Body preview: ${preview}`,
+      );
+    }
+
+    if (typeof parsed !== "object" || parsed === null) {
+      this.logger.debug(
+        { status: response.status, bodyPreview: preview },
+        `Laravel ${method} response body (sanitized)`,
+      );
+      throw new Error(
+        `Invalid ${what} shape (status ${response.status}): expected object. Body preview: ${preview}`,
+      );
+    }
+
+    return { body: parsed, preview };
   }
 
   /**
@@ -704,6 +761,10 @@ const LARAVEL_ENDPOINT_TEMPLATES: ReadonlyArray<[RegExp, string]> = [
   [
     /^\/api\/v1\/internal\/rooms\/[^/]+\/members\/[^/]+\/role$/,
     "/api/v1/internal/rooms/:id/members/:id/role",
+  ],
+  [
+    /^\/api\/v1\/internal\/rooms\/[^/]+\/go-live\/[^/]+$/,
+    "/api/v1/internal/rooms/:id/go-live/:id",
   ],
   [/^\/api\/v1\/internal\/rooms\/[^/]+$/, "/api/v1/internal/rooms/:id"],
   [

@@ -430,3 +430,139 @@ describe("LaravelClient — getRoomData kind", () => {
     expect(room.kind).toBe(expected);
   });
 });
+
+describe("LaravelClient — getGoLiveVerdict", () => {
+  let client: LaravelClient;
+
+  beforeEach(() => {
+    resetLaravelApiMetrics();
+    client = new LaravelClient(createLogger());
+  });
+
+  afterEach(() => {
+    client.stopPruner();
+    vi.unstubAllGlobals();
+    resetLaravelApiMetrics();
+  });
+
+  function stubJson(status: number, body: unknown) {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse(status, body));
+    vi.stubGlobal("fetch", fetchMock);
+    return fetchMock;
+  }
+
+  function stubRawBody(raw: string) {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        statusText: "200",
+        json: async () => JSON.parse(raw),
+        text: async () => raw,
+      }),
+    );
+  }
+
+  it("calls the exact URL with the internal key", async () => {
+    const fetchMock = stubJson(200, { allowed: true, code: null });
+
+    await client.getGoLiveVerdict("42", "7");
+
+    const [url, init] = fetchMock.mock.calls[0]!;
+    expect(url).toBe("http://laravel.test/api/v1/internal/rooms/42/go-live/7");
+    expect(init.method).toBe("GET");
+    expect((init.headers as Record<string, string>)["X-Internal-Key"]).toBe(
+      "test-internal-key-0123456789ab",
+    );
+  });
+
+  it("encodes room and user ids containing a slash", async () => {
+    const fetchMock = stubJson(200, { allowed: true, code: null });
+
+    await client.getGoLiveVerdict("a/b", "c/d");
+
+    expect(fetchMock.mock.calls[0]![0]).toBe(
+      "http://laravel.test/api/v1/internal/rooms/a%2Fb/go-live/c%2Fd",
+    );
+  });
+
+  it("parses allowed:true", async () => {
+    stubJson(200, { allowed: true, code: null });
+    expect(await client.getGoLiveVerdict("1", "2")).toEqual({ allowed: true, code: null });
+  });
+
+  it("passes an unknown refusal code through unchanged", async () => {
+    stubJson(200, { allowed: false, code: "some_future_code" });
+    expect(await client.getGoLiveVerdict("1", "2")).toEqual({
+      allowed: false,
+      code: "some_future_code",
+    });
+  });
+
+  it.each([404, 403, 500, 201])("throws on status %i", async (status) => {
+    stubJson(status, { allowed: true, code: null });
+    await expect(client.getGoLiveVerdict("1", "2")).rejects.toThrow(String(status));
+  });
+
+  it("throws when fetch rejects", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("ECONNREFUSED")));
+    await expect(client.getGoLiveVerdict("1", "2")).rejects.toThrow("ECONNREFUSED");
+  });
+
+  it("aborts when timeoutMs elapses", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        (_url: string, init: { signal: AbortSignal }) =>
+          new Promise((_resolve, reject) => {
+            init.signal.addEventListener("abort", () => {
+              const err = new Error("aborted");
+              err.name = "AbortError";
+              reject(err);
+            });
+          }),
+      ),
+    );
+
+    await expect(client.getGoLiveVerdict("1", "2", 10)).rejects.toThrow("aborted");
+  });
+
+  it("throws on invalid JSON", async () => {
+    stubRawBody("not json {");
+    await expect(client.getGoLiveVerdict("1", "2")).rejects.toThrow(/Failed to parse Go Live lookup JSON/);
+  });
+
+  it("throws on a body that is not an object", async () => {
+    stubJson(200, null);
+    await expect(client.getGoLiveVerdict("1", "2")).rejects.toThrow(/Invalid Go Live lookup shape \(status 200\): expected object/);
+  });
+
+  it.each([
+    ["allowed missing", { code: null }],
+    ["allowed not boolean", { allowed: "true", code: null }],
+    ["allowed:true with a string code", { allowed: true, code: "x" }],
+    ["allowed:false with null code", { allowed: false, code: null }],
+    ["allowed:false with empty code", { allowed: false, code: "" }],
+    ["allowed:false with missing code", { allowed: false }],
+    ["allowed:false with non-string code", { allowed: false, code: 5 }],
+  ])("throws on %s", async (_name, body) => {
+    stubJson(200, body);
+    await expect(client.getGoLiveVerdict("1", "2")).rejects.toThrow(/invalid shape/);
+  });
+
+  it("labels the metric with the fixed go-live template", async () => {
+    stubJson(200, { allowed: true, code: null });
+
+    await client.getGoLiveVerdict("42", "7");
+
+    expect(await metrics.laravelApiCalls.get()).toMatchObject({
+      values: expect.arrayContaining([
+        expect.objectContaining({
+          labels: { endpoint: "/api/v1/internal/rooms/:id/go-live/:id", status: "200" },
+          value: 1,
+        }),
+      ]),
+    });
+  });
+});

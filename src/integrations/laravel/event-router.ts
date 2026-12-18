@@ -947,6 +947,9 @@ export class EventRouter {
         redis: this.redis,
         cascadeRelay: this.roomManager?.getCascadeRelay() ?? null,
         getRoom: this.roomManager ? (id: string) => this.roomManager!.getRoom(id) : undefined,
+        livestreamHostOf: this.roomManager
+          ? (id: string) => this.roomManager!.livestreamHostOf(id)
+          : undefined,
       },
       roomId,
       userId,

@@ -1,9 +1,9 @@
 import type { AppContext } from "@src/context.js";
+import { fetchRoomFacts } from "@src/integrations/laravel/room-facts.js";
 import { logger } from "@src/infrastructure/logger.js";
 import { Errors } from "@src/shared/errors.js";
 
 const OWNER_CACHE_TTL_MS = 30_000;
-const OWNER_FETCH_TIMEOUT_MS = 5_000;
 
 const roomOwnerCache = new Map<
   string,
@@ -29,29 +29,22 @@ export async function fetchRoomOwner(
   context: AppContext,
 ): Promise<string> {
   const cached = roomOwnerCache.get(roomId);
-  const now = Date.now();
-  if (cached && cached.expiresAt > now) {
+  if (cached && cached.expiresAt > Date.now()) {
     return cached.ownerId;
   }
 
-  let timeoutId: NodeJS.Timeout | undefined;
-  const timeoutPromise = new Promise<never>((_, reject) => {
-    timeoutId = setTimeout(
-      () => reject(new Error("Authorization timeout")),
-      OWNER_FETCH_TIMEOUT_MS,
-    );
-  });
-
-  const roomMetadata = await Promise.race([
-    context.laravelClient.getRoomData(roomId),
-    timeoutPromise,
-  ]).finally(() => {
-    if (timeoutId) clearTimeout(timeoutId);
-  });
-
-  const ownerId = String(roomMetadata.owner_id);
-  roomOwnerCache.set(roomId, { ownerId, expiresAt: now + OWNER_CACHE_TTL_MS });
+  // A failure throws and is not cached.
+  const { ownerId } = await fetchRoomFacts(roomId, context.laravelClient);
+  primeRoomOwner(roomId, ownerId);
   return ownerId;
+}
+
+// The owner must come from Laravel: never prime it from client input.
+export function primeRoomOwner(roomId: string, ownerId: string): void {
+  roomOwnerCache.set(roomId, {
+    ownerId,
+    expiresAt: Date.now() + OWNER_CACHE_TTL_MS,
+  });
 }
 
 type AuthResult = { allowed: true } | { allowed: false; error: string };

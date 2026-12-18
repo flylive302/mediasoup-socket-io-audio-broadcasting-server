@@ -3,21 +3,35 @@ import type { Socket } from "socket.io";
 import type { AppContext } from "@src/context.js";
 import type { RoomMediaCluster } from "@src/domains/media/roomMediaCluster.js";
 import type { HandlerResult } from "@src/shared/handler.utils.js";
+import { config } from "@src/config/index.js";
 import { Errors } from "@src/shared/errors.js";
-import { isLivestreamSpikeRoom } from "@src/domains/media/room-media-profile.js";
 
 export type Refused = { refused: HandlerResult };
 
-// GATE — pure: no emits, logs or metrics.
-export function refuseLivestreamVideo(
+// GATE — pure, one local read. No local cluster reads as an Audio Room.
+export function isLivestreamRoom(roomId: string, context: AppContext): boolean {
+  return context.roomManager.getRoom(roomId)?.kind === "livestream";
+}
+
+// Pure. In a Livestream Room only the Host's leave goes to the Room: a Viewer's
+// would cost every Viewer a message. `hostOf` is read only for a Livestream Room.
+export function announcesLeave(
+  kind: string | undefined,
+  hostOf: () => string | null,
+  userId: number,
+): boolean {
+  if (kind !== "livestream") return true;
+  const hostUserId = hostOf();
+  return hostUserId === null || hostUserId === String(userId);
+}
+
+// GATE — pure: no emits, logs or metrics. No flag check, so a Host can still
+// close their own picture after the flag is flipped off mid-live.
+export function refuseUnlessLivestreamRoom(
   roomId: string,
   socket: Socket,
   context: AppContext,
 ): Refused | { cluster: RoomMediaCluster } {
-  // First, so a flag-off box answers before touching any room state.
-  if (!isLivestreamSpikeRoom(roomId)) {
-    return { refused: { success: false, error: Errors.LIVESTREAM_VIDEO_DISABLED } };
-  }
   if (!socket.rooms.has(roomId)) {
     return { refused: { success: false, error: Errors.NOT_IN_ROOM } };
   }
@@ -29,11 +43,25 @@ export function refuseLivestreamVideo(
   if (!cluster) {
     return { refused: { success: false, error: Errors.ROOM_NOT_FOUND } };
   }
-  // A Room created before the flag flip has audio-only routers.
-  if (!cluster.supportsVideo) {
-    return { refused: { success: false, error: Errors.LIVESTREAM_VIDEO_DISABLED } };
+  // The kind is fixed when the cluster is created, so it also covers a Room
+  // created before the flag flip (audio-only routers).
+  if (cluster.kind !== "livestream") {
+    return { refused: { success: false, error: Errors.NOT_LIVESTREAM_ROOM } };
   }
   return { cluster };
+}
+
+// GATE — pure.
+export function refuseLivestreamVideo(
+  roomId: string,
+  socket: Socket,
+  context: AppContext,
+): Refused | { cluster: RoomMediaCluster } {
+  // Read per call and first, so a flag-off box answers before touching any room state.
+  if (!config.LIVESTREAM_VIDEO_ENABLED) {
+    return { refused: { success: false, error: Errors.LIVESTREAM_VIDEO_DISABLED } };
+  }
+  return refuseUnlessLivestreamRoom(roomId, socket, context);
 }
 
 // GATE

@@ -1,0 +1,11 @@
+{
+  "_comment": "Go Live lookup, GET /api/v1/internal/rooms/{room}/go-live/{userId}. Always 200 with exactly two keys: allowed (bool) and code (null when allowed, string otherwise). Anything but a 200 means MSAB refuses picture (fail closed). Backend: tests/Feature/Internal/GoLiveLookupContractTest.php asserts the live endpoint matches. MSAB copies this file into its own tests and asserts it there.",
+  "allowed": {
+    "allowed": true,
+    "code": null
+  },
+  "refused": {
+    "allowed": false,
+    "code": "not_room_owner"
+  }
+}

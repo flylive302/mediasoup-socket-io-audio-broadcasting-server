@@ -201,6 +201,7 @@ const start = async () => {
         // 3. Stop auto-close job + ownership heartbeat + revocation poller
         autoCloseJob.stop();
         roomManager.stopOwnershipHeartbeat();
+        roomManager.stopLivestreamRooms();
         revocationPoller.stop();
         presenceService.stop();
 
@@ -267,6 +268,7 @@ const start = async () => {
       stopBackgroundJobs: () => {
         autoCloseJob.stop();
         roomManager.stopOwnershipHeartbeat();
+        roomManager.stopLivestreamRooms();
         revocationPoller.stop();
         presenceService.stop();
         stopCloudWatchPublisher();

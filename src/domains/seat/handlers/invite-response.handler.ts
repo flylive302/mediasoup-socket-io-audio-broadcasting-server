@@ -1,6 +1,7 @@
 import { seatInviteActionSchema } from "@src/socket/schemas.js";
 import { createHandler } from "@src/shared/handler.utils.js";
 import { refuseUnlessInRoom } from "@src/domains/seat/seat.room-gate.js";
+import { refuseSeatingInLivestreamRoom } from "@src/domains/livestream-video/livestream-seat.gate.js";
 import { config } from "@src/config/index.js";
 import { logger } from "@src/infrastructure/logger.js";
 import { Errors } from "@src/shared/errors.js";
@@ -18,6 +19,9 @@ export const inviteAcceptHandler = createHandler(
     // GATE
     const notInRoom = refuseUnlessInRoom(socket, roomId, "seat:invite:accept");
     if (notInRoom) return notInRoom;
+
+    const livestreamSeat = refuseSeatingInLivestreamRoom(roomId, context);
+    if (livestreamSeat) return livestreamSeat;
 
     let invite;
     if (seatIndex !== undefined) {

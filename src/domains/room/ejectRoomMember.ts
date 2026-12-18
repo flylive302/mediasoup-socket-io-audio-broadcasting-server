@@ -24,6 +24,7 @@ import { fetchSocketsSafe } from "@src/shared/fetch-sockets-safe.js";
 import { releaseMusicPlayerForUser } from "@src/domains/audio-player/audio-player.handler.js";
 import { releaseVideoPlayerForUser } from "@src/domains/video-player/index.js";
 import { dropLuckyNumberPick } from "@src/domains/lucky-number/index.js";
+import { announcesLeave } from "@src/domains/livestream-video/livestream-video.gates.js";
 
 export interface EjectRoomMemberDeps {
   io: Server;
@@ -42,6 +43,7 @@ export interface EjectRoomMemberDeps {
   redis?: Redis | undefined;
   cascadeRelay?: CascadeRelay | null | undefined;
   getRoom?: ((roomId: string) => RoomMediaCluster | undefined) | undefined;
+  livestreamHostOf?: ((roomId: string) => string | null) | undefined;
 }
 
 export async function ejectRoomMember(
@@ -60,6 +62,7 @@ export async function ejectRoomMember(
     redis,
     cascadeRelay,
     getRoom,
+    livestreamHostOf,
   } = deps;
   const targetUserIdStr = String(targetUserId);
 
@@ -141,7 +144,12 @@ export async function ejectRoomMember(
   // 4. Broadcast to remaining members. room.member_removed itself already
   // reaches the target (Laravel's fanout targets user_id AND room_id), so
   // this only needs to notify the rest of the room the seat/roster changed.
-  if (targetSockets.length > 0) {
+  const announce = announcesLeave(
+    getRoom?.(roomId)?.kind,
+    () => livestreamHostOf?.(roomId) ?? null,
+    targetUserId,
+  );
+  if (targetSockets.length > 0 && announce) {
     io.to(roomId).emit("room:userLeft", { userId: targetUserId });
   }
 

@@ -1,4 +1,4 @@
-import { vi } from "vitest";
+import { vi, type Mock } from "vitest";
 import * as mediasoup from "mediasoup";
 import type { Socket } from "socket.io";
 import type { AppContext } from "@src/context.js";
@@ -8,6 +8,8 @@ import { config } from "@src/config/index.js";
 import { mediasoupConfig } from "@src/config/mediasoup.js";
 import { RoomMediaCluster } from "@src/domains/media/roomMediaCluster.js";
 import { selectRoomMediaProfile } from "@src/domains/media/room-media-profile.js";
+import { clearRoomOwner } from "@src/domains/seat/seat.owner.js";
+import type { GoLiveVerdict, RoomKind } from "@src/integrations/laravelClient.js";
 import { mediaHandler } from "@src/domains/media/media.handler.js";
 import { livestreamVideoHandler } from "@src/domains/livestream-video/index.js";
 
@@ -87,26 +89,16 @@ function stubLogger(): Logger {
 
 // ─── Config flags and listen address ────────────────────────────────
 
-type MutableFlags = {
-  LIVESTREAM_VIDEO_ENABLED: boolean;
-  LIVESTREAM_SPIKE_ROOM_IDS: ReadonlySet<string>;
-};
+type MutableFlags = { LIVESTREAM_VIDEO_ENABLED: boolean };
 
-const originalFlags = {
-  enabled: config.LIVESTREAM_VIDEO_ENABLED,
-  ids: config.LIVESTREAM_SPIKE_ROOM_IDS,
-};
+const originalEnabled = config.LIVESTREAM_VIDEO_ENABLED;
 
-export function setLivestreamFlags(enabled: boolean, roomIds: string[]): void {
-  const c = config as unknown as MutableFlags;
-  c.LIVESTREAM_VIDEO_ENABLED = enabled;
-  c.LIVESTREAM_SPIKE_ROOM_IDS = new Set(roomIds);
+export function setLivestreamFlag(enabled: boolean): void {
+  (config as unknown as MutableFlags).LIVESTREAM_VIDEO_ENABLED = enabled;
 }
 
 export function restoreLivestreamFlags(): void {
-  const c = config as unknown as MutableFlags;
-  c.LIVESTREAM_VIDEO_ENABLED = originalFlags.enabled;
-  c.LIVESTREAM_SPIKE_ROOM_IDS = originalFlags.ids;
+  (config as unknown as MutableFlags).LIVESTREAM_VIDEO_ENABLED = originalEnabled;
 }
 
 // listenInfos were frozen from config at import with listen 0.0.0.0 and no
@@ -199,14 +191,37 @@ export function opusRtpParameters(): mediasoup.types.RtpParameters {
 
 // ─── World: clusters, fake sockets, context ─────────────────────────
 
+type RoomData = { owner_id: number; max_seats: number | null; kind: RoomKind };
+type GetRoomData = (roomId: string) => Promise<RoomData>;
+type GetGoLiveVerdict = (
+  roomId: string,
+  userId: string,
+  timeoutMs?: number,
+) => Promise<GoLiveVerdict>;
+type GetUserSeat = (roomId: string, userId: string) => Promise<number | null>;
+
 export interface World {
   ctx: AppContext;
   clusters: Map<string, RoomMediaCluster>;
-  buildCluster(roomId: string): Promise<RoomMediaCluster>;
+  laravel: {
+    getRoomData: Mock<GetRoomData>;
+    getGoLiveVerdict: Mock<GetGoLiveVerdict>;
+  };
+  seatRepository: { getUserSeat: Mock<GetUserSeat> };
+  buildCluster(roomId: string, kind: RoomKind): Promise<RoomMediaCluster>;
+  /** An Error makes the owner lookup reject (Laravel down). */
+  setOwner(roomId: string, owner: number | Error): void;
+  setSeat(roomId: string, userId: number, seatIndex: number | null): void;
+  /** Owner of the Room and seated on Seat 0. */
+  setHost(roomId: string, userId: number): void;
+  /** An Error makes the lookup reject. Default: allowed. */
+  setGoLiveVerdict(verdict: GoLiveVerdict | Error): void;
   addSocket(opts: {
     userId: number;
     rooms?: string[];
     preseedProducers?: boolean;
+    /** Set it for a second socket of the same user. */
+    socketId?: string;
   }): FakeSocket;
   setCascadeCoordinator(coordinator: { isEdgeRoom: () => boolean } | null): void;
   closeAll(): Promise<void>;
@@ -216,8 +231,47 @@ export function createWorld(): World {
   const clusters = new Map<string, RoomMediaCluster>();
   const clients = new Map<string, FakeClient>();
   const ctxState: { cascadeCoordinator: unknown } = { cascadeCoordinator: null };
+  const owners = new Map<string, number | Error>();
+  const seats = new Map<string, number | null>();
+  // Rooms whose owner may sit in seat.owner's module-level cache.
+  const touchedRooms = new Set<string>();
+  let verdict: GoLiveVerdict | Error = { allowed: true, code: null };
+
+  const laravel: World["laravel"] = {
+    getRoomData: vi.fn<GetRoomData>(async (roomId) => {
+      touchedRooms.add(roomId);
+      const owner = owners.get(roomId);
+      if (owner === undefined) throw new Error(`harness: no owner set for ${roomId}`);
+      if (owner instanceof Error) throw owner;
+      return {
+        owner_id: owner,
+        max_seats: null,
+        kind: clusters.get(roomId)?.kind ?? "audio",
+      };
+    }),
+    getGoLiveVerdict: vi.fn<GetGoLiveVerdict>(async () => {
+      if (verdict instanceof Error) throw verdict;
+      return verdict;
+    }),
+  };
+  const seatRepository: World["seatRepository"] = {
+    getUserSeat: vi.fn<GetUserSeat>(
+      async (roomId, userId) => seats.get(`${roomId}:${userId}`) ?? null,
+    ),
+  };
+
+  const setOwner = (roomId: string, owner: number | Error) => {
+    owners.set(roomId, owner);
+    touchedRooms.add(roomId);
+    clearRoomOwner(roomId);
+  };
+  const setSeat = (roomId: string, userId: number, seatIndex: number | null) => {
+    seats.set(`${roomId}:${userId}`, seatIndex);
+  };
 
   const ctx = {
+    laravelClient: laravel,
+    seatRepository,
     roomManager: { getRoom: (id: string) => clusters.get(id) },
     clientManager: { getClient: (socketId: string) => clients.get(socketId) },
     get cascadeCoordinator() {
@@ -233,19 +287,21 @@ export function createWorld(): World {
   return {
     ctx,
     clusters,
-    // Same construction as RoomManager.doCreateRoom, flags read at this call.
-    async buildCluster(roomId) {
+    laravel,
+    seatRepository,
+    // Same construction as RoomManager.doCreateRoom, flag read at this call.
+    async buildCluster(roomId, kind) {
       const cluster = new RoomMediaCluster(
         workerManagerStub(),
         stubLogger(),
-        selectRoomMediaProfile(roomId),
+        selectRoomMediaProfile(kind),
       );
       await cluster.initialize();
       clusters.set(roomId, cluster);
       return cluster;
     },
-    addSocket({ userId, rooms = [], preseedProducers = false }) {
-      const id = `socket-${userId}`;
+    addSocket({ userId, rooms = [], preseedProducers = false, socketId }) {
+      const id = socketId ?? `socket-${userId}`;
       const events: RecordedEvent[] = [];
       const listeners = new Map<string, (...args: unknown[]) => unknown>();
       const recorder = (via: RecordedEvent["via"], room?: string) => ({
@@ -296,6 +352,15 @@ export function createWorld(): World {
           }),
       };
     },
+    setOwner,
+    setSeat,
+    setHost(roomId, userId) {
+      setOwner(roomId, userId);
+      setSeat(roomId, userId, 0);
+    },
+    setGoLiveVerdict(next) {
+      verdict = next;
+    },
     setCascadeCoordinator(coordinator) {
       ctxState.cascadeCoordinator = coordinator;
     },
@@ -304,6 +369,11 @@ export function createWorld(): World {
       clusters.clear();
       clients.clear();
       ctxState.cascadeCoordinator = null;
+      for (const roomId of touchedRooms) clearRoomOwner(roomId);
+      touchedRooms.clear();
+      owners.clear();
+      seats.clear();
+      verdict = { allowed: true, code: null };
     },
   };
 }

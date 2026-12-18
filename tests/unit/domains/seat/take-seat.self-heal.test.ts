@@ -34,7 +34,11 @@ function makeContext(opts: {
   seats?: { index: number; userId: string | null; muted: boolean; locked: boolean; reserved?: boolean }[];
 }) {
   return {
-    roomManager: { state: { get: vi.fn().mockResolvedValue({ seatCount: 15 }) } },
+    roomManager: {
+      // No local cluster: an Audio Room, so the Livestream seat gate passes.
+      getRoom: vi.fn().mockReturnValue(undefined),
+      state: { get: vi.fn().mockResolvedValue({ seatCount: 15 }) },
+    },
     seatRepository: {
       takeSeat: vi.fn().mockResolvedValue(opts.takeResult),
       getSeats: vi.fn().mockResolvedValue(opts.seats ?? []),

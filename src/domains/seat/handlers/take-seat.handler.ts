@@ -1,6 +1,7 @@
 import { seatTakeSchema } from "@src/socket/schemas.js";
 import { createHandler } from "@src/shared/handler.utils.js";
 import { refuseUnlessInRoom } from "@src/domains/seat/seat.room-gate.js";
+import { refuseLivestreamSeatTake } from "@src/domains/livestream-video/livestream-seat.gate.js";
 import { emitToRoom } from "@src/shared/room-emit.js";
 import { fetchSocketsSafe } from "@src/shared/fetch-sockets-safe.js";
 import { Errors } from "@src/shared/errors.js";
@@ -19,6 +20,9 @@ export const takeSeatHandler = createHandler(
     // GATE
     const notInRoom = refuseUnlessInRoom(socket, roomId, "seat:take");
     if (notInRoom) return notInRoom;
+
+    const notHost = await refuseLivestreamSeatTake(roomId, userId, seatIndex, context);
+    if (notHost) return notHost;
 
     const roomState = await context.roomManager.state.get(roomId);
     let seatCount = roomState?.seatCount ?? config.DEFAULT_SEAT_COUNT;

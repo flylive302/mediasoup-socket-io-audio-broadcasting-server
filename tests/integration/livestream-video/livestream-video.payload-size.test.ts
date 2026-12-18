@@ -8,19 +8,19 @@ import { Encoder, PacketType } from "socket.io-parser";
 import {
   createWorld,
   restoreLivestreamFlags,
-  setLivestreamFlags,
+  setLivestreamFlag,
   startWorkers,
   stopWorkers,
   type World,
 } from "./harness.js";
 
 const SOCKET_LIMIT = 16_384;
-const SPIKE_ROOM = "1234567";
+const LIVE_ROOM = "1234567";
 const AUDIO_ROOM = "7654321";
 
 let world: World;
 let payload: Record<string, unknown>;
-let emptySpikeJoinAck: Record<string, unknown>;
+let emptyLivestreamJoinAck: Record<string, unknown>;
 let httpServer: HttpServer;
 let ioServer: Server;
 const clients: ClientSocket[] = [];
@@ -45,27 +45,27 @@ function wirePacketBytes(data: unknown[]): number {
 
 beforeAll(async () => {
   await startWorkers();
-  setLivestreamFlags(true, [SPIKE_ROOM]);
+  setLivestreamFlag(true);
   world = createWorld();
-  const spike = await world.buildCluster(SPIKE_ROOM);
-  const audio = await world.buildCluster(AUDIO_ROOM);
+  const live = await world.buildCluster(LIVE_ROOM, "livestream");
+  const audio = await world.buildCluster(AUDIO_ROOM, "audio");
 
   payload = {
-    roomId: SPIKE_ROOM,
+    roomId: LIVE_ROOM,
     transportId: randomUUID(),
     producerId: randomUUID(),
-    rtpCapabilities: spike.router!.rtpCapabilities,
+    rtpCapabilities: live.router!.rtpCapabilities,
   };
 
-  const spikeCaps = spike.router!.rtpCapabilities;
+  const liveCaps = live.router!.rtpCapabilities;
   report("video:consume-wire-packet", wirePacketBytes(["video:consume", payload]));
   report("video:consume-payload", bytes(payload));
-  report("router-caps-spike", bytes(spikeCaps));
+  report("router-caps-livestream", bytes(liveCaps));
   report("router-caps-audio-room", bytes(audio.router!.rtpCapabilities));
   // Empty-room floor: participants add bytes per member on top of this.
-  emptySpikeJoinAck = {
+  emptyLivestreamJoinAck = {
     success: true,
-    rtpCapabilities: spikeCaps,
+    rtpCapabilities: liveCaps,
     participants: [],
     seats: [],
     lockedSeats: [],
@@ -76,8 +76,11 @@ beforeAll(async () => {
     luckyNumber: null,
     videoPlayerEnabled: false,
     videoPlayer: null,
+    kind: "livestream",
+    viewerCount: 0,
+    host: { userId: "42", audioProducerId: null, videoProducerId: null },
   };
-  report("room:join-ack-spike-empty", bytes(emptySpikeJoinAck));
+  report("room:join-ack-livestream-empty", bytes(emptyLivestreamJoinAck));
 
   httpServer = createServer();
   ioServer = new Server(httpServer, { maxHttpBufferSize: SOCKET_LIMIT });
@@ -118,8 +121,8 @@ async function connect(): Promise<ClientSocket> {
 }
 
 describe("room:join ack size against the 16 KB socket limit", () => {
-  it("keeps an empty spike Room's join ack under the limit", () => {
-    expect(bytes(emptySpikeJoinAck)).toBeLessThan(SOCKET_LIMIT);
+  it("keeps an empty Livestream Room's join ack under the limit", () => {
+    expect(bytes(emptyLivestreamJoinAck)).toBeLessThan(SOCKET_LIMIT);
   });
 });
 
