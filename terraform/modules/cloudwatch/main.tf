@@ -660,3 +660,99 @@ resource "aws_cloudwatch_dashboard" "msab" {
     ]
   })
 }
+
+# --- Alarm: Socket event budget exceeded rate (fleet) ---
+resource "aws_cloudwatch_metric_alarm" "socket_event_budget_exceeded_rate" {
+  alarm_name          = "${local.env_prefix}-socket-event-budget-exceeded-rate"
+  comparison_operator = "GreaterThanThreshold"
+  evaluation_periods  = 5
+  threshold           = 0
+  alarm_description   = "ALERT: socket events are being rejected by the per-socket event budget fleet-wide (RATE > 0 for 5 minutes) — users are being RATE_LIMITED. Raise SOCKET_EVENT_BUDGET_REFILL_PER_SECOND; do not remove the budget (ADR 0055). Threshold class: B — documented steady state is zero."
+  treat_missing_data  = "notBreaching"
+
+  alarm_actions = [var.alerts_topic_arn]
+  ok_actions    = [var.alerts_topic_arn]
+
+  metric_query {
+    id          = "rate_budget"
+    expression  = "RATE(budget_total)"
+    label       = "Socket event budget rejection rate (per-second)"
+    return_data = true
+  }
+
+  metric_query {
+    id    = "budget_total"
+    label = "Socket event budget rejections (cumulative)"
+    metric {
+      metric_name = "SocketEventBudgetExceededTotal"
+      namespace   = "FlyLive/MSAB"
+      period      = 60
+      stat        = "Sum"
+      dimensions  = {}
+    }
+  }
+}
+
+# --- Alarm: Media room gate rejections rate (fleet) ---
+resource "aws_cloudwatch_metric_alarm" "media_room_gate_rejections_rate" {
+  alarm_name          = "${local.env_prefix}-media-room-gate-rejections-rate"
+  comparison_operator = "GreaterThanThreshold"
+  evaluation_periods  = 5
+  threshold           = 0
+  alarm_description   = "ALERT: media operations are being refused fleet-wide because the socket has not joined the room (RATE > 0 for 5 minutes) — a client path creates a transport without re-joining the room, so users hear silent audio. This is the rollback trigger for the media room gate (docs reference/gotchas/msab.md). Threshold class: B — documented steady state is zero."
+  treat_missing_data  = "notBreaching"
+
+  alarm_actions = [var.alerts_topic_arn]
+  ok_actions    = [var.alerts_topic_arn]
+
+  metric_query {
+    id          = "rate_gate"
+    expression  = "RATE(gate_total)"
+    label       = "Media room gate rejection rate (per-second)"
+    return_data = true
+  }
+
+  metric_query {
+    id    = "gate_total"
+    label = "Media room gate rejections (cumulative)"
+    metric {
+      metric_name = "MediaRoomGateRejectionsTotal"
+      namespace   = "FlyLive/MSAB"
+      period      = 60
+      stat        = "Sum"
+      dimensions  = {}
+    }
+  }
+}
+
+# --- Alarm: Auth invalid token type rate (fleet) ---
+resource "aws_cloudwatch_metric_alarm" "auth_invalid_token_type_rate" {
+  alarm_name          = "${local.env_prefix}-auth-invalid-token-type-rate"
+  comparison_operator = "GreaterThanThreshold"
+  evaluation_periods  = 5
+  threshold           = 0
+  alarm_description   = "ALERT: handshake auth is receiving non-string tokens fleet-wide (RATE > 0 for 5 minutes) — real clients never send one, so someone is probing the auth middleware. Check MSAB auth logs for the source. Threshold class: B — documented steady state is zero."
+  treat_missing_data  = "notBreaching"
+
+  alarm_actions = [var.alerts_topic_arn]
+  ok_actions    = [var.alerts_topic_arn]
+
+  metric_query {
+    id          = "rate_token_type"
+    expression  = "RATE(token_type_total)"
+    label       = "Invalid token type rate (per-second)"
+    return_data = true
+  }
+
+  metric_query {
+    id    = "token_type_total"
+    label = "Invalid token type attempts (cumulative)"
+    metric {
+      metric_name = "AuthInvalidTokenTypeTotal"
+      namespace   = "FlyLive/MSAB"
+      period      = 60
+      stat        = "Sum"
+      dimensions  = {}
+    }
+  }
+}

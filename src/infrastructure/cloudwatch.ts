@@ -266,6 +266,23 @@ async function publishMetrics(
       0,
     );
 
+    // Security/abuse counters, cumulative. Budget and media-gate are summed
+    // across labels; auth counts only the non-string-token result (the other
+    // results include normal failures); the seat gate is publish-only.
+    const sumAll = (values: { value: number }[]) => values.reduce((sum, v) => sum + v.value, 0);
+    const socketEventBudgetExceededTotal = sumAll(
+      (await metrics.socketEventBudgetExceeded.get()).values,
+    );
+    const mediaRoomGateRejectionsTotal = sumAll(
+      (await metrics.mediaRoomGateRejections.get()).values,
+    );
+    const seatRoomGateRejectionsTotal = sumAll((await metrics.seatRoomGateRejections.get()).values);
+    const authInvalidTokenTypeTotal = sumAll(
+      (await metrics.authAttempts.get()).values.filter(
+        (v) => v.labels.result === "invalid_token_type",
+      ),
+    );
+
     await client.send(
       new PutMetricDataCommand({
         Namespace: NAMESPACE,
@@ -306,6 +323,28 @@ async function publishMetrics(
             dimensions,
           ),
           ...pair("HlsUploaderFailuresTotal", hlsUploaderFailuresTotal, "Count", now, dimensions),
+          ...pair(
+            "SocketEventBudgetExceededTotal",
+            socketEventBudgetExceededTotal,
+            "Count",
+            now,
+            dimensions,
+          ),
+          ...pair(
+            "MediaRoomGateRejectionsTotal",
+            mediaRoomGateRejectionsTotal,
+            "Count",
+            now,
+            dimensions,
+          ),
+          ...pair("AuthInvalidTokenTypeTotal", authInvalidTokenTypeTotal, "Count", now, dimensions),
+          ...pair(
+            "SeatRoomGateRejectionsTotal",
+            seatRoomGateRejectionsTotal,
+            "Count",
+            now,
+            dimensions,
+          ),
         ],
       }),
     );
@@ -330,6 +369,10 @@ async function publishMetrics(
         hlsMixerPortsCapacity,
         hlsMixerPortExhaustedTotal,
         hlsUploaderFailuresTotal,
+        socketEventBudgetExceededTotal,
+        mediaRoomGateRejectionsTotal,
+        authInvalidTokenTypeTotal,
+        seatRoomGateRejectionsTotal,
       },
       "CloudWatch metrics published",
     );

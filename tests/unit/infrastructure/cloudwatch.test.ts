@@ -92,6 +92,10 @@ const FLEET_ALARM_METRICS = [
   "HlsMixerPortsCapacity",
   "HlsMixerPortExhaustedTotal",
   "HlsUploaderFailuresTotal",
+  "SocketEventBudgetExceededTotal",
+  "MediaRoomGateRejectionsTotal",
+  "AuthInvalidTokenTypeTotal",
+  "SeatRoomGateRejectionsTotal",
 ];
 
 const resetRegistry = () => {
@@ -107,6 +111,10 @@ const resetRegistry = () => {
   metrics.hlsMixerPortsCapacity.reset();
   metrics.hlsMixerPortExhausted.reset();
   metrics.hlsUploaderFailures.reset();
+  metrics.socketEventBudgetExceeded.reset();
+  metrics.mediaRoomGateRejections.reset();
+  metrics.seatRoomGateRejections.reset();
+  metrics.authAttempts.reset();
 };
 
 describe("CloudWatch metrics publisher", () => {
@@ -320,6 +328,34 @@ describe("CloudWatch metrics publisher", () => {
     expect(uploaderFailures!.Value).toBe(9);
   });
 
+  it("publishes the security counters dimensioned and dimensionless with correct sums", async () => {
+    metrics.socketEventBudgetExceeded.inc(4);
+    metrics.mediaRoomGateRejections.inc({ event: "transport:create" }, 2);
+    metrics.mediaRoomGateRejections.inc({ event: "producer:create" }, 5);
+    metrics.seatRoomGateRejections.inc({ event: "seat:take" }, 3);
+    metrics.seatRoomGateRejections.inc({ event: "seat:leave" }, 8);
+    // Only invalid_token_type counts; other results must be ignored.
+    metrics.authAttempts.inc({ result: "invalid_token_type" }, 6);
+    metrics.authAttempts.inc({ result: "invalid_token" }, 100);
+    metrics.authAttempts.inc({ result: "success" }, 1000);
+
+    const metricData = await publishOnce();
+
+    const expected: Record<string, number> = {
+      SocketEventBudgetExceededTotal: 4,
+      MediaRoomGateRejectionsTotal: 7,
+      SeatRoomGateRejectionsTotal: 11,
+      AuthInvalidTokenTypeTotal: 6,
+    };
+    for (const [name, value] of Object.entries(expected)) {
+      const dimensioned = metricData.find((d) => d.MetricName === name && d.Dimensions);
+      const dimensionless = metricData.find((d) => d.MetricName === name && !d.Dimensions);
+      expect(dimensioned?.Value, `${name} dimensioned`).toBe(value);
+      expect(dimensionless?.Value, `${name} dimensionless`).toBe(value);
+      expect(dimensioned?.Unit).toBe("Count");
+    }
+  });
+
   it("publishes zero, not nothing, for a registry metric with no series yet", async () => {
     const metricData = await publishOnce();
 
@@ -339,6 +375,10 @@ describe("CloudWatch metrics publisher", () => {
       "HlsMixerPortsCapacity",
       "HlsMixerPortExhaustedTotal",
       "HlsUploaderFailuresTotal",
+      "SocketEventBudgetExceededTotal",
+      "MediaRoomGateRejectionsTotal",
+      "AuthInvalidTokenTypeTotal",
+      "SeatRoomGateRejectionsTotal",
     ]) {
       const entry = metricData.find((d) => d.MetricName === name && d.Dimensions);
       expect(entry, `${name} should still publish a datapoint`).toBeDefined();

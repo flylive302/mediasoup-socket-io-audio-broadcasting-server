@@ -108,6 +108,9 @@ run "saturation_alarms_read_the_right_metrics_and_are_wired_to_alerts" {
         aws_cloudwatch_metric_alarm.hls_mixer_port_pool_high,
         aws_cloudwatch_metric_alarm.hls_publisher_unexpected_exits,
         aws_cloudwatch_metric_alarm.sentry_events_dropped,
+        aws_cloudwatch_metric_alarm.socket_event_budget_exceeded_rate,
+        aws_cloudwatch_metric_alarm.media_room_gate_rejections_rate,
+        aws_cloudwatch_metric_alarm.auth_invalid_token_type_rate,
       ] : a.alarm_actions == toset([var.alerts_topic_arn]) && a.ok_actions == toset([var.alerts_topic_arn])
     ])
     error_message = "every saturation alarm must fire AND resolve to the alerts topic — an alarm with no ok_action leaves the operator unable to tell a recovered incident from an ongoing one"
@@ -139,6 +142,9 @@ run "saturation_alarms_read_the_right_metrics_and_are_wired_to_alerts" {
         aws_cloudwatch_metric_alarm.hls_publisher_unexpected_exits,
         aws_cloudwatch_metric_alarm.sentry_events_dropped,
         aws_cloudwatch_metric_alarm.reverse_pipe_failure_rate,
+        aws_cloudwatch_metric_alarm.socket_event_budget_exceeded_rate,
+        aws_cloudwatch_metric_alarm.media_room_gate_rejections_rate,
+        aws_cloudwatch_metric_alarm.auth_invalid_token_type_rate,
         ] : [
         for q in a.metric_query : [
           for m in q.metric : try(length(m.dimensions), 0) == 0
@@ -149,6 +155,27 @@ run "saturation_alarms_read_the_right_metrics_and_are_wired_to_alerts" {
   }
 
   # --- Metric-math alarms read the metrics they claim to ---
+
+  assert {
+    condition = (
+      anytrue(flatten([
+        for q in aws_cloudwatch_metric_alarm.socket_event_budget_exceeded_rate.metric_query : [
+          for m in q.metric : m.metric_name == "SocketEventBudgetExceededTotal"
+        ]
+      ])) &&
+      anytrue(flatten([
+        for q in aws_cloudwatch_metric_alarm.media_room_gate_rejections_rate.metric_query : [
+          for m in q.metric : m.metric_name == "MediaRoomGateRejectionsTotal"
+        ]
+      ])) &&
+      anytrue(flatten([
+        for q in aws_cloudwatch_metric_alarm.auth_invalid_token_type_rate.metric_query : [
+          for m in q.metric : m.metric_name == "AuthInvalidTokenTypeTotal"
+        ]
+      ]))
+    )
+    error_message = "the three security-counter alarms must read SocketEventBudgetExceededTotal, MediaRoomGateRejectionsTotal and AuthInvalidTokenTypeTotal respectively"
+  }
 
   assert {
     condition = anytrue(flatten([
@@ -234,6 +261,9 @@ run "every_saturation_alarm_declares_its_threshold_class" {
         aws_cloudwatch_metric_alarm.hls_mixer_port_pool_high,
         aws_cloudwatch_metric_alarm.hls_publisher_unexpected_exits,
         aws_cloudwatch_metric_alarm.sentry_events_dropped,
+        aws_cloudwatch_metric_alarm.socket_event_budget_exceeded_rate,
+        aws_cloudwatch_metric_alarm.media_room_gate_rejections_rate,
+        aws_cloudwatch_metric_alarm.auth_invalid_token_type_rate,
       ] : strcontains(a.alarm_description, "Threshold class:")
     ])
     error_message = "every saturation alarm's description must state its threshold class (A measured / B anchored / C judgment) — an unlabelled number reads as authoritative when most of these are explicitly guesses pending the load test"
@@ -251,14 +281,14 @@ run "alarm_names_roster_lists_every_alarm_this_module_declares" {
     source = "./modules/cloudwatch"
   }
 
-  # 4 original TIER0 fleet alarms + 8 ticket-32 saturation alarms.
+  # 4 original TIER0 fleet alarms + 8 ticket-32 saturation alarms + 3 security-counter alarms.
   # ⛔ If you add an alarm, add it to modules/cloudwatch/outputs.tf's
   # alarm_names AND bump this number. Failing here is the intended behaviour,
   # not an obstacle: an alarm missing from the roster is invisible to the live
   # verifier, which would then pass while under-checking.
   assert {
-    condition     = length(output.alarm_names) == 12
-    error_message = "alarm_names must list every alarm this module declares (expected 12: 4 original + 8 saturation). Add the new alarm to outputs.tf and update this count."
+    condition     = length(output.alarm_names) == 15
+    error_message = "alarm_names must list every alarm this module declares (expected 15: 4 original + 8 saturation + 3 security-counter). Add the new alarm to outputs.tf and update this count."
   }
 
   assert {
@@ -272,6 +302,9 @@ run "alarm_names_roster_lists_every_alarm_this_module_declares" {
         aws_cloudwatch_metric_alarm.hls_mixer_port_pool_high.alarm_name,
         aws_cloudwatch_metric_alarm.hls_publisher_unexpected_exits.alarm_name,
         aws_cloudwatch_metric_alarm.sentry_events_dropped.alarm_name,
+        aws_cloudwatch_metric_alarm.socket_event_budget_exceeded_rate.alarm_name,
+        aws_cloudwatch_metric_alarm.media_room_gate_rejections_rate.alarm_name,
+        aws_cloudwatch_metric_alarm.auth_invalid_token_type_rate.alarm_name,
       ] : contains(output.alarm_names, name)
     ])
     error_message = "every saturation alarm must appear in the alarm_names roster consumed by scripts/verify-alarms.mjs"
