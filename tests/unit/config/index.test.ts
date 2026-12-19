@@ -470,3 +470,44 @@ describe("LIVESTREAM_VIDEO_ENABLED", () => {
     expect(config.LIVESTREAM_VIDEO_ENABLED).toBe(true);
   });
 });
+
+describe("LIVESTREAM_ENTRY_* (entry animations in Livestream Rooms)", () => {
+  const original = { ...process.env };
+
+  beforeEach(() => {
+    process.env = { ...REQUIRED_ENV, NODE_ENV: "development", INSTANCE_ID_OVERRIDE: "dev-host" } as NodeJS.ProcessEnv;
+    vi.resetModules();
+  });
+
+  afterEach(() => {
+    process.env = { ...original };
+    vi.resetModules();
+  });
+
+  it("defaults to a 5 min dedupe and 2 entries per second when unset", async () => {
+    const { config } = await import("@src/config/index.js");
+    expect(config.LIVESTREAM_ENTRY_DEDUPE_TTL_SEC).toBe(300);
+    expect(config.LIVESTREAM_ENTRY_MAX_PER_SEC).toBe(2);
+  });
+
+  it("an empty value still takes the default, not zero", async () => {
+    process.env.LIVESTREAM_ENTRY_DEDUPE_TTL_SEC = "";
+    process.env.LIVESTREAM_ENTRY_MAX_PER_SEC = "";
+    const { config } = await import("@src/config/index.js");
+    expect(config.LIVESTREAM_ENTRY_DEDUPE_TTL_SEC).toBe(300);
+    expect(config.LIVESTREAM_ENTRY_MAX_PER_SEC).toBe(2);
+  });
+
+  it("accepts explicit values", async () => {
+    process.env.LIVESTREAM_ENTRY_DEDUPE_TTL_SEC = "600";
+    process.env.LIVESTREAM_ENTRY_MAX_PER_SEC = "5";
+    const { config } = await import("@src/config/index.js");
+    expect(config.LIVESTREAM_ENTRY_DEDUPE_TTL_SEC).toBe(600);
+    expect(config.LIVESTREAM_ENTRY_MAX_PER_SEC).toBe(5);
+  });
+
+  it("refuses zero, which would silently turn every entry off", async () => {
+    process.env.LIVESTREAM_ENTRY_MAX_PER_SEC = "0";
+    await expect(import("@src/config/index.js")).rejects.toThrow();
+  });
+});
