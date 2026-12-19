@@ -17,6 +17,7 @@ import { ensureWarm } from "@src/domains/gift/balanceSync.js";
 import { readLuckyNumberSnapshot } from "@src/domains/lucky-number/index.js";
 import { getVideoPlayerState } from "@src/domains/video-player/index.js";
 import { livestreamJoinView } from "@src/domains/livestream-video/livestream-join.js";
+import { announceLivestreamEntry } from "@src/domains/livestream-video/livestream-entry.js";
 import {
   resolveJoinerRoomRole,
   roomRoleFor,
@@ -733,6 +734,9 @@ function afterJoin(
       },
       context.cascadeRelay,
     );
+  } else {
+    // No roster, so the entry animation travels on its own capped event.
+    announceLivestreamEntry(socket, roomId, result.livestream.host.userId, context);
   }
 
   // Reclaim re-sync: every client rendered the disconnect as a real leave

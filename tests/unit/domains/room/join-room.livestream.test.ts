@@ -8,9 +8,13 @@ vi.mock("@src/shared/crypto.js", () => ({
   generateCorrelationId: () => "test-id",
 }));
 
-vi.mock("@src/infrastructure/logger.js", () => ({
-  logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+const loggerMock = vi.hoisted(() => ({
+  debug: vi.fn(),
+  info: vi.fn(),
+  warn: vi.fn(),
+  error: vi.fn(),
 }));
+vi.mock("@src/infrastructure/logger.js", () => ({ logger: loggerMock }));
 
 vi.mock("@src/infrastructure/metrics.js", () => ({
   metrics: {
@@ -30,6 +34,8 @@ vi.mock("@src/config/index.js", () => ({
     SEAT_RETENTION_GRACE_MS: 120_000,
     LUCKY_NUMBER_ENABLED: false,
     VIDEO_PLAYER_ENABLED: false,
+    LIVESTREAM_ENTRY_DEDUPE_TTL_SEC: 300,
+    LIVESTREAM_ENTRY_MAX_PER_SEC: 2,
   },
 }));
 
@@ -52,7 +58,7 @@ const HOST_ID = 7;
 const VIEWER_ID = 42;
 const ROOM = "room-1";
 
-function user(id: number) {
+function user(id: number, extra: Record<string, unknown> = {}) {
   return {
     id,
     name: `User ${id}`,
@@ -70,6 +76,7 @@ function user(id: number) {
     charm_xp: "0",
     vip_level: 0,
     date_of_birth: null,
+    ...extra,
   };
 }
 
@@ -139,11 +146,17 @@ function world(kind: "audio" | "livestream" | undefined, size: number) {
   return { context, fetchSockets };
 }
 
-async function join(kind: "audio" | "livestream" | undefined, size: number) {
+async function join(
+  kind: "audio" | "livestream" | undefined,
+  size: number,
+  opts: { joiner?: ReturnType<typeof user>; redis?: unknown; relay?: unknown } = {},
+) {
   const w = world(kind, size);
+  if (opts.redis) (w.context as { redis: unknown }).redis = opts.redis;
+  if (opts.relay) (w.context as { cascadeRelay: unknown }).cascadeRelay = opts.relay;
   const socket = {
     id: "socket-self",
-    data: { user: user(VIEWER_ID) },
+    data: { user: opts.joiner ?? user(VIEWER_ID) },
     join: vi.fn(),
   };
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -240,5 +253,184 @@ describe("room:join in an Audio Room — ack and broadcast unchanged", () => {
     expect(ack).not.toHaveProperty("viewerCount");
     expect(ack).not.toHaveProperty("host");
     expect(ack).not.toHaveProperty("livestream");
+  });
+});
+
+function entryEmits() {
+  return emitToRoomMock.mock.calls.filter((c) => c[2] === "livestream:entry");
+}
+
+/** Lets the fire-and-forget entry path finish before asserting on it. */
+async function settle() {
+  for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0));
+}
+
+function fakeRedis(reply: () => Promise<unknown>) {
+  return { eval: vi.fn(reply) };
+}
+
+const withEntry = (extra: Record<string, unknown> = {}) =>
+  user(VIEWER_ID, { entry_animation_id: 11, slides_id: null, ...extra });
+
+describe("room:join in a Livestream Room — livestream:entry", () => {
+  beforeEach(() => {
+    emitToRoomMock.mockClear();
+    loggerMock.warn.mockClear();
+  });
+
+  it("a Viewer with an entry animation: one livestream:entry to the Room, on the same emit + relay path", async () => {
+    const redis = fakeRedis(() => Promise.resolve(1));
+    const relay = { hasRemotes: vi.fn().mockReturnValue(false) };
+    const { ack, context } = await join("livestream", 10, {
+      joiner: withEntry({ slides_id: 5 }),
+      redis,
+      relay,
+    });
+    await settle();
+
+    expect(ack.success).toBe(true);
+    expect(entryEmits()).toHaveLength(1);
+    const [, roomId, , payload, cascadeRelay] = entryEmits()[0]!;
+    expect(roomId).toBe(ROOM);
+    expect(payload).toEqual({
+      roomId: ROOM,
+      userId: VIEWER_ID,
+      name: `User ${VIEWER_ID}`,
+      avatar: "a.jpg",
+      entryAnimationId: 11,
+      slidesId: 5,
+    });
+    expect(cascadeRelay).toBe(context.cascadeRelay);
+    expect(roomUserJoinedEmits()).toHaveLength(0);
+  });
+
+  it("claims with the configured TTL and per-second cap, keyed by Room and user", async () => {
+    const redis = fakeRedis(() => Promise.resolve(1));
+    await join("livestream", 3, { joiner: withEntry(), redis });
+    await settle();
+
+    expect(redis.eval).toHaveBeenCalledTimes(1);
+    const args = redis.eval.mock.calls[0] as unknown as unknown[];
+    expect(args.slice(1)).toEqual([
+      2,
+      `room:${ROOM}:livestreamEntry:${VIEWER_ID}`,
+      `room:${ROOM}:livestreamEntryRate`,
+      "300",
+      "1000",
+      "2",
+    ]);
+  });
+
+  it("a slide alone is enough; no avatar reads as null", async () => {
+    const redis = fakeRedis(() => Promise.resolve(1));
+    await join("livestream", 3, {
+      joiner: user(VIEWER_ID, { slides_id: 9, avatar: "" }),
+      redis,
+    });
+    await settle();
+
+    expect(entryEmits()).toHaveLength(1);
+    expect(entryEmits()[0]![3]).toMatchObject({
+      avatar: null,
+      entryAnimationId: null,
+      slidesId: 9,
+    });
+  });
+
+  it("no entry animation and no slide: no Redis call, no send", async () => {
+    const redis = fakeRedis(() => Promise.resolve(1));
+    await join("livestream", 3, { joiner: user(VIEWER_ID), redis });
+    await settle();
+
+    expect(redis.eval).not.toHaveBeenCalled();
+    expect(entryEmits()).toHaveLength(0);
+  });
+
+  it("the Host joining their own Room: no Redis call, no send", async () => {
+    const redis = fakeRedis(() => Promise.resolve(1));
+    await join("livestream", 3, {
+      joiner: user(HOST_ID, { entry_animation_id: 11 }),
+      redis,
+    });
+    await settle();
+
+    expect(redis.eval).not.toHaveBeenCalled();
+    expect(entryEmits()).toHaveLength(0);
+  });
+
+  it("a second join by the same user inside the TTL (key already set): no send", async () => {
+    const redis = fakeRedis(() => Promise.resolve(0));
+    const { ack } = await join("livestream", 3, { joiner: withEntry(), redis });
+    await settle();
+
+    expect(ack.success).toBe(true);
+    expect(redis.eval).toHaveBeenCalledTimes(1);
+    expect(entryEmits()).toHaveLength(0);
+  });
+
+  it("over the per-second cap: dropped, not queued — the path ends after one claim", async () => {
+    const redis = fakeRedis(() => Promise.resolve(2));
+    await join("livestream", 3, { joiner: withEntry(), redis });
+    await settle();
+
+    expect(redis.eval).toHaveBeenCalledTimes(1);
+    expect(entryEmits()).toHaveLength(0);
+  });
+
+  it("a Redis error is logged; the join still succeeds and nothing is sent", async () => {
+    const redis = fakeRedis(() => Promise.reject(new Error("redis down")));
+    const { ack } = await join("livestream", 3, { joiner: withEntry(), redis });
+    await settle();
+
+    expect(ack.success).toBe(true);
+    expect(entryEmits()).toHaveLength(0);
+    expect(loggerMock.warn).toHaveBeenCalledWith(
+      expect.objectContaining({ roomId: ROOM, userId: VIEWER_ID }),
+      expect.stringContaining("livestream:entry"),
+    );
+  });
+
+  it("a Redis client that throws synchronously cannot fail the join", async () => {
+    const redis = {
+      eval: vi.fn(() => {
+        throw new Error("not connected");
+      }),
+    };
+    const { ack } = await join("livestream", 3, { joiner: withEntry(), redis });
+    await settle();
+
+    expect(ack.success).toBe(true);
+    expect(entryEmits()).toHaveLength(0);
+  });
+
+  it("the join ack never waits on the entry path", async () => {
+    const redis = fakeRedis(() => new Promise(() => {}));
+    const { ack } = await join("livestream", 3, { joiner: withEntry(), redis });
+
+    expect(ack.success).toBe(true);
+    expect(redis.eval).toHaveBeenCalledTimes(1);
+    expect(entryEmits()).toHaveLength(0);
+  });
+});
+
+describe("room:join in an Audio Room — no livestream:entry", () => {
+  beforeEach(() => {
+    emitToRoomMock.mockClear();
+  });
+
+  it("a joiner with an entry animation: room:userJoined as before, no livestream:entry, no Redis claim", async () => {
+    const redis = fakeRedis(() => Promise.resolve(1));
+    const { ack } = await join("audio", 3, { joiner: withEntry({ slides_id: 5 }), redis });
+    await settle();
+
+    expect(ack.success).toBe(true);
+    expect(redis.eval).not.toHaveBeenCalled();
+    expect(entryEmits()).toHaveLength(0);
+    expect(roomUserJoinedEmits()).toHaveLength(1);
+    const [, , , payload] = roomUserJoinedEmits()[0]!;
+    expect(payload).toMatchObject({
+      userId: VIEWER_ID,
+      user: { id: VIEWER_ID, entry_animation_id: 11, slides_id: 5 },
+    });
   });
 });

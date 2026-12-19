@@ -185,6 +185,17 @@ const configSchema = z.object({
   // refuses. On ⇒ a Room whose Laravel kind is livestream gets VP8, read once
   // when its routers are created — a Room already live keeps its codecs.
   LIVESTREAM_VIDEO_ENABLED: booleanEnvSchema,
+  // Long enough to swallow a reconnect, un-minimize or quick switch back; a
+  // Viewer back after it (or in the Host's next live) plays the entry again.
+  LIVESTREAM_ENTRY_DEDUPE_TTL_SEC: z.preprocess(
+    (v) => (v === "" || v === undefined ? undefined : v),
+    z.coerce.number().int().positive().default(300),
+  ),
+  // Per-Room ceiling on `livestream:entry` sends; the rest are dropped, never queued.
+  LIVESTREAM_ENTRY_MAX_PER_SEC: z.preprocess(
+    (v) => (v === "" || v === undefined ? undefined : v),
+    z.coerce.number().int().positive().default(2),
+  ),
   // picks ~1 per 300 ms per (sender, room); FE coalesces taps.
   RATE_LIMIT_LUCKY_NUMBER_PICKS_PER_WINDOW: z.coerce.number().default(1),
   RATE_LIMIT_LUCKY_NUMBER_PICKS_WINDOW_SECONDS: z.coerce.number().default(0.3),
