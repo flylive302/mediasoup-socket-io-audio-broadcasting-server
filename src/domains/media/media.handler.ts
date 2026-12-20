@@ -20,6 +20,7 @@ import { getIceServers } from "@src/config/iceServers.js";
 import { reactError } from "@src/shared/react-error.js";
 import { isClosedTransportError } from "@src/shared/closed-transport-error.js";
 import { refuseLivestreamAudioProduce } from "@src/domains/livestream-video/livestream-host.gate.js";
+import { findOwnedConsumer } from "@src/domains/media/consumer-ownership.js";
 import type { Socket } from "socket.io";
 import type { ClientData } from "@src/client/clientManager.js";
 
@@ -387,18 +388,32 @@ const audioConsumeHandler = createHandler(
 const consumerResumeHandler = createHandler(
   "consumer:resume",
   consumerResumeSchema,
-  async (payload, _socket, context) => {
+  async (payload, socket, context) => {
     const { roomId, consumerId } = payload;
+    // GATE
     const cluster = context.roomManager.getRoom(roomId);
     if (!cluster) {
       return { success: false, error: Errors.ROOM_NOT_FOUND };
     }
-
-    const consumer = cluster.getConsumer(consumerId);
+    // Bare predicate, not isRoomMember: this GATE stays pure. Not in the Room
+    // reads as "not found" too, so no refusal tells which consumer ids exist.
+    const inRoom = socket.rooms.has(roomId);
+    const consumer = inRoom
+      ? findOwnedConsumer(cluster, consumerId, socket, context)
+      : undefined;
     if (!consumer) {
+      // REACT
+      const reason = inRoom ? "not_owned" : "not_in_room";
+      if (!seenRecently(`resume-refused|${socket.id}|${reason}`)) {
+        logger.warn(
+          { roomId, consumerId, userId: socket.data.user.id, socketId: socket.id, reason },
+          "consumer:resume refused",
+        );
+      }
       return { success: false, error: Errors.CONSUMER_NOT_FOUND };
     }
 
+    // EXECUTE
     await consumer.resume();
     return { success: true };
   },

@@ -2,6 +2,7 @@ import type * as mediasoup from "mediasoup";
 import type { Socket } from "socket.io";
 import type { AppContext } from "@src/context.js";
 import type { RoomMediaCluster } from "@src/domains/media/roomMediaCluster.js";
+import { findOwnedConsumer } from "@src/domains/media/consumer-ownership.js";
 import type { HandlerResult } from "@src/shared/handler.utils.js";
 import { config } from "@src/config/index.js";
 import { Errors } from "@src/shared/errors.js";
@@ -119,12 +120,8 @@ export function gateVideoSetQuality(
   if ("refused" in gate) return gate;
 
   const notFound: Refused = { refused: { success: false, error: Errors.CONSUMER_NOT_FOUND } };
-  const consumer = gate.cluster.getConsumer(consumerId);
-  if (!consumer || consumer.closed || consumer.kind !== "video") return notFound;
-  // Owned = on one of this socket's own transports; another socket of the same user is not.
-  const ownTransports = context.clientManager.getClient(socket.id)?.transports;
-  const transportId = consumer.appData.transportId;
-  if (typeof transportId !== "string" || !ownTransports?.has(transportId)) return notFound;
+  const consumer = findOwnedConsumer(gate.cluster, consumerId, socket, context);
+  if (!consumer || consumer.kind !== "video") return notFound;
 
   const sourceProducerId = consumer.appData.sourceProducerId;
   const producer =
