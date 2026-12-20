@@ -149,11 +149,21 @@ are unchanged.
 ```bash
 export LOAD_HARNESS_ALLOW_TARGET=<host> LOAD_JWT_SECRET=<secret>
 export LOAD_INTERNAL_KEY=<target's LARAVEL_INTERNAL_KEY>   # optional: Q11/Q12 read straight from MSAB
-node run-video.mjs --config config.video-ramp-480p-c7i-xlarge.json --dry-run   # prints LIVESTREAM_SPIKE_ROOM_IDS
+node run-video.mjs --config config.video-ramp-480p-c7i-xlarge.json --dry-run   # prints the LARAVEL_API_URL the stub must answer on
 node run-video.mjs --config config.video-ramp-480p-c7i-xlarge.json
 node run-join-cost.mjs --config config.join-cost-c7i-xlarge.json
 node bot-cpu-probe.mjs --config config.video-smoke-480p.json --viewers 40 --processes 2
 ```
+
+### How a video run works
+
+Since ticket 09 MSAB asks Laravel who owns a Room and what kind it is. The harness answers in Laravel's place:
+
+1. `src/laravel-stub.mjs` serves MSAB's internal routes (`getRoomData`, Go Live lookup, member role, status/heartbeat/pin writes) and checks `X-Internal-Key`. Local: `LARAVEL_INTERNAL_KEY=<key> node src/laravel-stub.mjs`, then start MSAB with `LARAVEL_API_URL=http://127.0.0.1:3040` (or `LARAVEL_STUB_PORT`), the same key, and `LIVESTREAM_VIDEO_ENABLED=true`.
+2. `run-video.mjs` (with `LOAD_INTERNAL_KEY` = that key) POSTs each Room's owner to the stub at `http://<target.url host>:<stub port>` before the Host joins. A registered Room is `kind: 'livestream'`; Go Live allows only its owner (others get `not_room_owner`).
+3. The Host bot joins as that owner, takes Seat 0 (`seat:take`), then produces Opus and VP8. Viewers join as before.
+
+Livestream joins are flat by design: no `room:userJoined` roster is sent, so join cost does not grow with Room size. `config.join-cost-c7i-xlarge.json` targets an ordinary Audio Room (the stub answers `kind: 'audio'` for any Room it holds no owner for), so it still measures the Audio join path; do not expect its curve to say anything about Livestream joins.
 
 ### Modes
 
@@ -254,9 +264,8 @@ All of them omit `fleet.userIdBase`; `run-video.mjs` and `run-join-cost.mjs` ref
 
 | Prerequisite | Why |
 |---|---|
-| Target MSAB has `LIVESTREAM_VIDEO_ENABLED=true` and `LIVESTREAM_SPIKE_ROOM_IDS` = the `--dry-run` line of every video config of the day, **before the first join** | ids are matched as exact strings; a Room created before the flag keeps audio-only routers and refuses `livestream_video_disabled`. The join-cost Room is an ordinary Audio Room and stays off the list |
+| Target MSAB has `LIVESTREAM_VIDEO_ENABLED=true` and `LARAVEL_API_URL` pointing at `src/laravel-stub.mjs` (same key as `LOAD_INTERNAL_KEY`) | since video-rooms ticket 09 a Room gets video only when Laravel's `getRoomData` says `kind: 'livestream'`, and only its owner on Seat 0 who passes the Go Live lookup can send. The stub answers both; `run-video.mjs` registers each Host as its Room's owner before the Host joins. Any Room the stub has no owner for (the join-cost Room) answers as an ordinary Audio Room |
 | A test image built from `work` (the spike code is not on `master`), under its own non-`sha-` tag | the ECR repo is immutable and keeps only the last 10 `sha-` tags |
-| `LARAVEL_API_URL` still unreachable (`getent hosts app.staging.flyliveapp.com` → no answer) | the join's Laravel calls (room pin, member role, XP warm) are fire-and-forget and fail harmlessly; no stub is needed for a Host to publish. Proven locally with Laravel down |
 | Bot box sized from the table above | a step the box cannot carry is VOID |
 | Watch the MSAB box's network allowance | c7i.xlarge has a ~1.56 Gbps baseline; at ~1.3 Mbps per 480p Viewer that is ~1,200 Viewers. Read `ethtool -S <iface> \| grep allowance` on the box after each step — shaping shows as Viewer loss (VG3) |
 | One `roomPrefix` per campaign; never two runs at once | Rooms collide silently (gotchas `aws-ops.md`) |
@@ -299,10 +308,10 @@ repo root; the scripts work from any folder.
    `sha-` tag, never pushed to ECR. A ref without `src/domains/media/room-media-profile.ts` (the
    spike code) is refused. Proof: tag, commit, image id.
 6. `launch.sh start-msab` — writes the MSAB env file over SSH (0600) and starts the container.
-   `LIVESTREAM_SPIKE_ROOM_IDS` is the union of the three `config.video-ramp-*-c7i-xlarge.json`
-   dry runs, computed here, never hand-copied. `MEDIASOUP_ANNOUNCED_IP` is the MSAB **private** IP,
-   so bots stay on the private path. Proof: `/health`, ports 10000–10002 udp+tcp listening, number
-   of spike Rooms.
+   It also ships `src/laravel-stub.mjs` and starts it as container `laravel-stub` (MSAB image, host
+   network, port from the stub's `DEFAULT_STUB_PORT`); MSAB's `LARAVEL_API_URL` points at it and the
+   step fails unless the stub answers 401 without the key. `MEDIASOUP_ANNOUNCED_IP` is the MSAB **private** IP,
+   so bots stay on the private path. Proof: `/health`, ports 10000–10002 udp+tcp listening, stub URL.
 7. `launch.sh harness` — ships this folder (no `node_modules`, `runs/`, `.env*` or local `config.json`), runs `npm ci` on the
    bot box, rewrites `target.url` in every `config.*-c7i-xlarge.json` **on the box** from
    `http://PATCH-ME-ON-BOX:3030` to `http://<msab-private-ip>:3030` (it fails unless the placeholder

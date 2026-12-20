@@ -9,8 +9,9 @@
 //   LOAD_HARNESS_ALLOW_TARGET=<host> LOAD_JWT_SECRET=<secret> [LOAD_INTERNAL_KEY=<key>] \
 //     node run-video.mjs --config config.video-ramp-360p-c7i-xlarge.json [--dry-run]
 //
-// --dry-run prints the LIVESTREAM_SPIKE_ROOM_IDS value the target MSAB needs:
-// every Room id this config can create, exactly as MSAB compares them.
+// The target MSAB needs LIVESTREAM_VIDEO_ENABLED=true and LARAVEL_API_URL pointing at
+// src/laravel-stub.mjs (same LARAVEL_INTERNAL_KEY as LOAD_INTERNAL_KEY). Each Host's
+// Room is registered there with the Host as owner before the Host joins.
 
 import { fork } from 'node:child_process';
 import { mkdirSync, readFileSync } from 'node:fs';
@@ -23,7 +24,8 @@ import { BOT_BOX_CPU_VOID_PCT, botBoxCpuPct, sampleBotBoxCpu } from './src/bot-b
 import { BOT_BOX_TIME_LEAD_SECONDS, startTimeWatch, timeUpsetFigures } from './src/bot-box-time.mjs';
 import { scrapeSelfChecks, selfCheckDelta } from './src/msab-scrape.mjs';
 import { evaluateVideoStep, readHostFigures } from './src/video-queries.mjs';
-import { spikeRoomIds, VideoRunRecorder } from './src/video-recorder.mjs';
+import { DEFAULT_STUB_PORT } from './src/laravel-stub.mjs';
+import { VideoRunRecorder } from './src/video-recorder.mjs';
 
 // vCPU per Viewer measured by bot-cpu-probe.mjs (README § Bot box sizing). Every
 // wrtc Viewer decodes, sink or not. Simulcast uses the 480p figure: a Viewer on
@@ -72,9 +74,25 @@ function dryRun() {
     `Top step: ${top.viewers} Viewers + ${top.rooms} Hosts. Bot box ≈ ${busy.toFixed(1)} vCPU busy ` +
       `(${perViewer} vCPU/Viewer) → needs ≥ ${Math.ceil((100 * busy) / BOT_BOX_CPU_VOID_PCT)} vCPU to stay under ${BOT_BOX_CPU_VOID_PCT} %.`
   );
-  console.log('\nTarget MSAB env (exact ids; MSAB matches them as strings):');
+  console.log('\nTarget MSAB env:');
   console.log('LIVESTREAM_VIDEO_ENABLED=true');
-  console.log(`LIVESTREAM_SPIKE_ROOM_IDS=${spikeRoomIds(config.ramp.roomPrefix, top.rooms).join(',')}`);
+  console.log(`LARAVEL_API_URL=${stubUrl()}   (src/laravel-stub.mjs, reachable from MSAB)`);
+}
+
+// The stub runs beside MSAB: same host as target.url.
+function stubUrl() {
+  return `http://${new URL(config.target.url).hostname}:${process.env.LARAVEL_STUB_PORT ?? DEFAULT_STUB_PORT}`;
+}
+
+async function registerOwner(roomId, ownerId) {
+  const key = process.env.LOAD_INTERNAL_KEY;
+  if (!key) throw new Error('LOAD_INTERNAL_KEY (= the stub\'s LARAVEL_INTERNAL_KEY) is required to register Livestream Rooms.');
+  const res = await fetch(`${stubUrl()}/__harness/rooms/${encodeURIComponent(roomId)}/owner`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-internal-key': key },
+    body: JSON.stringify({ ownerId }),
+  });
+  if (!res.ok) throw new Error(`Laravel stub refused owner registration for ${roomId}: ${res.status}`);
 }
 
 const runDir = `runs/video-${config.mode}-${new Date().toISOString().replace(/[:.]/g, '-')}`;
@@ -124,7 +142,9 @@ function botSpec(roomId, role, extra = {}) {
 
 async function addHosts(roomIds) {
   const perWorker = workers.map(() => []);
-  roomIds.forEach((roomId, i) => perWorker[i % workers.length].push(botSpec(roomId, 'host')));
+  const hostSpecs = roomIds.map((roomId) => botSpec(roomId, 'host'));
+  await Promise.all(hostSpecs.map((spec) => registerOwner(spec.roomId, BOT_USER_ID_BASE + spec.id)));
+  hostSpecs.forEach((spec, i) => perWorker[i % workers.length].push(spec));
   const replies = await Promise.all(
     workers.map((w, i) =>
       perWorker[i].length

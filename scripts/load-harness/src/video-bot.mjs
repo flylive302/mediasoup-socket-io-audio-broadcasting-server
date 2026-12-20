@@ -3,7 +3,8 @@
 // spike page's client (frontend composables/livestream/): one send and one
 // receive transport, routed by kind — audio → audio:*, video → video:*.
 //
-//   host    : room:join → send transport → audio:produce (Opus) → video:produce (VP8)
+//   host    : room:join → seat:take 0 → send transport → audio:produce (Opus) → video:produce (VP8)
+//             (the Host is the Room's owner per the Laravel stub, src/laravel-stub.mjs)
 //   viewer  : room:join → recv transport → audio:consume + video:consume → consumer:resume
 //   canary  : a viewer that also decodes (RTCVideoSink / RTCAudioSink) and counts frames
 //
@@ -93,13 +94,15 @@ export class VideoBot {
     this.device = new Device({ handlerName: 'Chrome111' });
     await this.device.load({ routerRtpCapabilities: join.rtpCapabilities });
     if (!this.device.rtpCapabilities.codecs.some((c) => c.mimeType.toLowerCase() === 'video/vp8')) {
-      throw new Error(`room ${this.roomId} has no VP8 — not on LIVESTREAM_SPIKE_ROOM_IDS, flag off, or created before the flag`);
+      throw new Error(`room ${this.roomId} has no VP8 — not a Livestream Room — flag off, Laravel stub has no owner for it, or created before the owner was registered`);
     }
     this.socket.on('disconnect', (reason) => {
       if (!this.stopped) this.#err('disconnect', new Error(reason));
     });
 
     if (this.role === 'host') {
+      // Only the owner on Seat 0 may produce in a Livestream Room.
+      await ack(this.socket, 'seat:take', { roomId: this.roomId, seatIndex: 0 });
       await this.#publish();
     } else {
       await this.#watch(join);

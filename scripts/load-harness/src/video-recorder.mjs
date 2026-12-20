@@ -11,11 +11,6 @@ import { EGRESS_USD_PER_GB, PRD_USD_PER_VIEWER_HOUR, VIDEO_STOP_RULE } from './v
 const SUSTAINED_MS = 10 * 60 * 1000;
 const MIB = 2 ** 20;
 
-/** Every Room id a prefix + count can create — the LIVESTREAM_SPIKE_ROOM_IDS list. */
-export function spikeRoomIds(prefix, rooms) {
-  return Array.from({ length: rooms }, (_, r) => `${prefix}-${r}`);
-}
-
 function fmt(n, digits = 1) {
   if (n === undefined || n === null || Number.isNaN(n)) return '—';
   return Number(n).toFixed(digits);

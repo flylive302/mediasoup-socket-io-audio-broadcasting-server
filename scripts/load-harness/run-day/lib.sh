@@ -50,8 +50,12 @@ readonly SPIKE_MARKER_FILE=src/domains/media/room-media-profile.ts
 readonly MSAB_CONTAINER=msab
 readonly REDIS_CONTAINER=redis
 readonly REDIS_IMAGE=redis:7-alpine
-# Unreachable on purpose: the join's Laravel calls are fire-and-forget.
-readonly LARAVEL_STUB_URL=http://127.0.0.1:9
+# src/laravel-stub.mjs runs on the MSAB box (host network) and answers MSAB's Laravel calls.
+# One source for the port: the stub's own default, which run-video.mjs also uses.
+LARAVEL_STUB_PORT="$(grep -oE 'DEFAULT_STUB_PORT = [0-9]+' "$HARNESS_DIR/src/laravel-stub.mjs" | grep -oE '[0-9]+')"
+readonly LARAVEL_STUB_PORT
+readonly LARAVEL_STUB_URL=http://127.0.0.1:$LARAVEL_STUB_PORT
+readonly LARAVEL_STUB_CONTAINER=laravel-stub
 
 readonly DOCKER_CE_VERSION=5:29.10.2-1~ubuntu.24.04~noble
 readonly NODE_VERSION=22.24.0

@@ -303,28 +303,6 @@ harness_configs() {
   ((found)) || die "no config.*-c7i-xlarge.json in $HARNESS_DIR."
 }
 
-# Union of every video ramp config's --dry-run LIVESTREAM_SPIKE_ROOM_IDS line.
-spike_room_ids() {
-  [[ -d "$HARNESS_DIR/node_modules/@roamhq/wrtc" ]] || die "run 'npm ci' in $HARNESS_DIR first (the dry run loads wrtc)."
-  local allow f line n=0 all=""
-  allow="$(tr '[:upper:]' '[:lower:]' <<<"$HARNESS_PLACEHOLDER_HOST")"
-  for f in "$HARNESS_DIR"/config.video-ramp-*-c7i-xlarge.json; do
-    [[ -f "$f" ]] || continue
-    line="$(cd "$HARNESS_DIR" && env -u LOAD_INTERNAL_KEY LOAD_HARNESS_ALLOW_TARGET="$allow" \
-      LOAD_JWT_SECRET=dry-run-placeholder-not-a-real-secret-0000 \
-      node run-video.mjs --config "$f" --dry-run | grep '^LIVESTREAM_SPIKE_ROOM_IDS=')" ||
-      die "dry run of $(basename "$f") printed no LIVESTREAM_SPIKE_ROOM_IDS line."
-    [[ "$(wc -l <<<"$line")" -eq 1 ]] || die "dry run of $(basename "$f") printed more than one ids line."
-    all+="${line#LIVESTREAM_SPIKE_ROOM_IDS=},"
-    n=$((n + 1))
-  done
-  ((n > 0)) || die "no config.video-ramp-*-c7i-xlarge.json found."
-  local ids
-  ids="$(tr ',' '\n' <<<"$all" | { grep -v '^$' || true; } | sort -u | paste -sd ',' -)"
-  [[ "$ids" =~ ^[A-Za-z0-9_-]+(,[A-Za-z0-9_-]+)*$ ]] || die "unexpected spike room ids: '$ids'"
-  echo "$ids"
-}
-
 # target.origin shared by every patched config -> CORS_ORIGINS.
 harness_origin() {
   local -a files
@@ -339,7 +317,7 @@ harness_origin() {
 }
 
 # docker --env-file is not a shell: no quotes, one KEY=value per line.
-msab_env_file() { # <spike ids> <origin>
+msab_env_file() { # <origin>
   local iid ip jwt key
   iid="$(state_need MSAB_INSTANCE_ID)"
   ip="$(state_need MSAB_PRIVATE_IP)"
@@ -359,12 +337,11 @@ MEDIASOUP_LISTEN_IP=0.0.0.0
 MEDIASOUP_ANNOUNCED_IP=$ip
 MEDIASOUP_RTC_MIN_PORT=$MEDIASOUP_RTC_MIN_PORT
 MEDIASOUP_RTC_MAX_PORT=$MEDIASOUP_RTC_MAX_PORT
-CORS_ORIGINS=$2
+CORS_ORIGINS=$1
 CASCADE_ENABLED=false
 AFFINITY_ENABLED=true
 BROADCAST_HLS_ENABLED=false
 LIVESTREAM_VIDEO_ENABLED=true
-LIVESTREAM_SPIKE_ROOM_IDS=$1
 CLOUDWATCH_ENABLED=false
 CLOUDFLARE_TURN_KEY_ID=vr03-loadtest-no-turn
 CLOUDFLARE_TURN_API_KEY=vr03-loadtest-no-turn
@@ -375,10 +352,9 @@ EOF
 
 cmd_start_msab() {
   require_confirmed_account
-  local pub tag ids origin
+  local pub tag origin
   pub="$(state_need MSAB_PUBLIC_IP)"
   tag="$(state_need IMAGE_TAG)"
-  ids="$(spike_room_ids)"
   origin="$(harness_origin)"
   ensure_secret "$JWT_SECRET_FILE"
   ensure_secret "$INTERNAL_KEY_FILE"
@@ -386,9 +362,22 @@ cmd_start_msab() {
   ssh_box "$pub" "sudo docker image inspect $IMAGE_REPO:$tag >/dev/null" || die "image $IMAGE_REPO:$tag is not on the box — run 'launch.sh image <ref>'."
   # Built in memory first so a failed read never ships a half-written env file.
   local env_content
-  env_content="$(msab_env_file "$ids" "$origin")"
+  env_content="$(msab_env_file "$origin")"
   printf '%s\n' "$env_content" |
     ssh_box "$pub" "sudo sh -c 'umask 077; mkdir -p $(dirname "$BOX_MSAB_ENV"); cat > $BOX_MSAB_ENV; chmod 600 $BOX_MSAB_ENV'"
+
+  # The stub reuses the MSAB image (it carries node) with the one-file script mounted in.
+  ssh_box "$pub" "sudo mkdir -p $BOX_MSAB_ENV_DIR" && ssh_box "$pub" "sudo sh -c 'cat > $BOX_MSAB_ENV_DIR/laravel-stub.mjs'" <"$HARNESS_DIR/src/laravel-stub.mjs"
+  ssh_box "$pub" "sudo docker rm -f $LARAVEL_STUB_CONTAINER >/dev/null 2>&1 || true; sudo docker run -d --name $LARAVEL_STUB_CONTAINER \
+    --restart unless-stopped --network host --env-file $BOX_MSAB_ENV -e LARAVEL_STUB_PORT=$LARAVEL_STUB_PORT \
+    -v $BOX_MSAB_ENV_DIR/laravel-stub.mjs:/stub.mjs:ro --entrypoint node $IMAGE_REPO:$tag /stub.mjs >/dev/null"
+  local stub_up="" j
+  for j in $(seq 1 10); do
+    stub_up="$(ssh_box "$pub" "curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:$LARAVEL_STUB_PORT/api/v1/internal/rooms/x" 2>/dev/null || true)"
+    [[ "$stub_up" == 401 ]] && break
+    sleep 1
+  done
+  [[ "$stub_up" == 401 ]] || die "Laravel stub is not answering on $LARAVEL_STUB_PORT (got '$stub_up'; want 401 without the key)."
 
   # NODE_ENV=production refuses to boot without TURN keys; the dummy keys would make every
   # transport wait on a Cloudflare 401, so the TURN API host resolves to a closed local port.
@@ -420,7 +409,7 @@ cmd_start_msab() {
   [[ "$turn" == 127.0.0.1 ]] || log "WARN: TURN API host not pinned ($turn) — each transport will wait on a Cloudflare 401."
 
   proof "start-msab: image=$IMAGE_REPO:$tag health=$(tr -d '\n' <<<"$health" | cut -c1-120) webrtc_ports=$MEDIASOUP_RTC_MIN_PORT-$last_port udp+tcp listening" \
-    "spike_rooms=$(tr ',' '\n' <<<"$ids" | wc -l | tr -d ' ') announced_ip=$(state_get MSAB_PRIVATE_IP) cors=$origin turn_host=$turn"
+    "laravel_stub=$LARAVEL_STUB_URL announced_ip=$(state_get MSAB_PRIVATE_IP) cors=$origin turn_host=$turn"
 }
 
 prometheus_config() { # <msab private ip>

@@ -1,8 +1,8 @@
 {
   "_comment": [
-    "Local smoke for the video bots (simulcast): 1 Host + 6 Viewers (2 canaries) in one spike Room for 150 s.",
-    "Target = a local MSAB started with LIVESTREAM_VIDEO_ENABLED=true and LIVESTREAM_SPIKE_ROOM_IDS",
-    "containing vr03smsim-0 (node run-video.mjs --config <this> --dry-run prints the exact list).",
+    "Local smoke for the video bots (simulcast): 1 Host + 6 Viewers (2 canaries) in one Livestream Room for 150 s.",
+    "Target = a local MSAB started with LIVESTREAM_VIDEO_ENABLED=true and LARAVEL_API_URL pointing at",
+    "src/laravel-stub.mjs (same key as LOAD_INTERNAL_KEY); run-video registers the Host as owner of vr03smsim-0.",
     "No Prometheus locally: gates are skipped (verdict SMOKE); loss, bytes, canary fps, bot CPU and the",
     "Q11/Q12 self-checks (read straight from MSAB's /metrics/prometheus with LOAD_INTERNAL_KEY) still record."
   ],
