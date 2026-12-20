@@ -511,3 +511,70 @@ describe("LIVESTREAM_ENTRY_* (entry animations in Livestream Rooms)", () => {
     await expect(import("@src/config/index.js")).rejects.toThrow();
   });
 });
+
+describe("LIVESTREAM_QUALITY_CEILING_* (Auto picture ceiling per network)", () => {
+  const original = { ...process.env };
+
+  beforeEach(() => {
+    process.env = { ...REQUIRED_ENV, NODE_ENV: "development", INSTANCE_ID_OVERRIDE: "dev-host" } as NodeJS.ProcessEnv;
+    vi.resetModules();
+  });
+
+  afterEach(() => {
+    process.env = { ...original };
+    vi.resetModules();
+  });
+
+  it("defaults to high on Wi-Fi and low on mobile data when unset", async () => {
+    const { config } = await import("@src/config/index.js");
+    expect(config.LIVESTREAM_QUALITY_CEILING_WIFI).toBe("high");
+    expect(config.LIVESTREAM_QUALITY_CEILING_CELLULAR).toBe("low");
+  });
+
+  it("an empty value still takes the default instead of failing boot", async () => {
+    process.env.LIVESTREAM_QUALITY_CEILING_WIFI = "";
+    process.env.LIVESTREAM_QUALITY_CEILING_CELLULAR = "";
+    const { config } = await import("@src/config/index.js");
+    expect(config.LIVESTREAM_QUALITY_CEILING_WIFI).toBe("high");
+    expect(config.LIVESTREAM_QUALITY_CEILING_CELLULAR).toBe("low");
+  });
+
+  it("accepts explicit values", async () => {
+    process.env.LIVESTREAM_QUALITY_CEILING_WIFI = "low";
+    process.env.LIVESTREAM_QUALITY_CEILING_CELLULAR = "high";
+    const { config } = await import("@src/config/index.js");
+    expect(config.LIVESTREAM_QUALITY_CEILING_WIFI).toBe("low");
+    expect(config.LIVESTREAM_QUALITY_CEILING_CELLULAR).toBe("high");
+  });
+
+  it.each(["hd", "720p", "HIGH"])("refuses %s at boot", async (value) => {
+    process.env.LIVESTREAM_QUALITY_CEILING_CELLULAR = value;
+    await expect(import("@src/config/index.js")).rejects.toThrow();
+  });
+});
+
+describe("RATE_LIMIT_VIDEO_QUALITY_* (video:setQuality)", () => {
+  const original = { ...process.env };
+
+  beforeEach(() => {
+    process.env = { ...REQUIRED_ENV, NODE_ENV: "development", INSTANCE_ID_OVERRIDE: "dev-host" } as NodeJS.ProcessEnv;
+    vi.resetModules();
+  });
+
+  afterEach(() => {
+    process.env = { ...original };
+    vi.resetModules();
+  });
+
+  it("defaults to 3 switches per 3 s when unset or empty", async () => {
+    process.env.RATE_LIMIT_VIDEO_QUALITY_PER_WINDOW = "";
+    const { config } = await import("@src/config/index.js");
+    expect(config.RATE_LIMIT_VIDEO_QUALITY_PER_WINDOW).toBe(3);
+    expect(config.RATE_LIMIT_VIDEO_QUALITY_WINDOW_SECONDS).toBe(3);
+  });
+
+  it("refuses zero, which would block every switch", async () => {
+    process.env.RATE_LIMIT_VIDEO_QUALITY_PER_WINDOW = "0";
+    await expect(import("@src/config/index.js")).rejects.toThrow();
+  });
+});

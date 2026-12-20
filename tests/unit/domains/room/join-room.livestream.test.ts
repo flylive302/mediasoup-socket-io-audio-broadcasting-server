@@ -36,6 +36,8 @@ vi.mock("@src/config/index.js", () => ({
     VIDEO_PLAYER_ENABLED: false,
     LIVESTREAM_ENTRY_DEDUPE_TTL_SEC: 300,
     LIVESTREAM_ENTRY_MAX_PER_SEC: 2,
+    LIVESTREAM_QUALITY_CEILING_WIFI: "high",
+    LIVESTREAM_QUALITY_CEILING_CELLULAR: "low",
   },
 }));
 
@@ -53,6 +55,7 @@ vi.mock("@src/domains/room/room-leave.js", () => ({
 }));
 
 import { joinRoomHandler } from "@src/domains/room/handlers/join-room.handler.js";
+import { config } from "@src/config/index.js";
 
 const HOST_ID = 7;
 const VIEWER_ID = 42;
@@ -101,6 +104,11 @@ function world(kind: "audio" | "livestream" | undefined, size: number) {
     ]),
     getVideoProducerIdOf: vi.fn((id: number) =>
       id === HOST_ID ? "host-video" : null,
+    ),
+    getProducer: vi.fn((id: string) =>
+      id === "host-video"
+        ? { rtpParameters: { encodings: [{ rid: "r0" }, { rid: "r1" }] } }
+        : undefined,
     ),
   };
   const context = {
@@ -219,6 +227,7 @@ describe("room:join in a Livestream Room — join cost stays flat", () => {
       router: { rtpCapabilities: { codecs: [] } },
       getSourceProducers: vi.fn().mockReturnValue([]),
       getVideoProducerIdOf: vi.fn().mockReturnValue(null),
+      getProducer: vi.fn().mockReturnValue(undefined),
     });
     const socket = { id: "s", data: { user: user(VIEWER_ID) }, join: vi.fn() };
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -232,6 +241,32 @@ describe("room:join in a Livestream Room — join cost stays flat", () => {
       audioProducerId: null,
       videoProducerId: null,
     });
+    expect(ack.quality).toEqual({
+      hostLayers: null,
+      ceilings: { wifi: "high", cellular: "low" },
+    });
+  });
+
+  it("the ack carries the Host's layer count and the configured Auto ceilings", async () => {
+    const { ack } = await join("livestream", 3);
+
+    expect(ack.quality).toEqual({
+      hostLayers: 2,
+      ceilings: { wifi: "high", cellular: "low" },
+    });
+  });
+
+  it("ceilings follow the config, not a hard-coded default", async () => {
+    const mutable = config as unknown as Record<string, string>;
+    mutable.LIVESTREAM_QUALITY_CEILING_WIFI = "low";
+    mutable.LIVESTREAM_QUALITY_CEILING_CELLULAR = "high";
+    try {
+      const { ack } = await join("livestream", 3);
+      expect(ack.quality).toMatchObject({ ceilings: { wifi: "low", cellular: "high" } });
+    } finally {
+      mutable.LIVESTREAM_QUALITY_CEILING_WIFI = "high";
+      mutable.LIVESTREAM_QUALITY_CEILING_CELLULAR = "low";
+    }
   });
 });
 
@@ -252,6 +287,7 @@ describe("room:join in an Audio Room — ack and broadcast unchanged", () => {
     expect(ack).not.toHaveProperty("kind");
     expect(ack).not.toHaveProperty("viewerCount");
     expect(ack).not.toHaveProperty("host");
+    expect(ack).not.toHaveProperty("quality");
     expect(ack).not.toHaveProperty("livestream");
   });
 });

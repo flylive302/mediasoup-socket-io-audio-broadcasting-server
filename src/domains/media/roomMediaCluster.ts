@@ -382,12 +382,16 @@ export class RoomMediaCluster {
   /**
    * Create a consumer on a distribution router for the given source producer.
    * Resolves the piped producer ID and creates the consumer on the correct router.
+   *
+   * `appData.transportId` lets a later request prove the consumer is on one of
+   * the caller's own transports (mediasoup does not expose a consumer's transport).
    */
   async consume(
     transportId: string,
     sourceProducerId: string,
     rtpCapabilities: mediasoup.types.RtpCapabilities,
     clientLeg?: ClientLeg,
+    preferredLayers?: mediasoup.types.ConsumerLayers,
   ): Promise<mediasoup.types.Consumer> {
     const dist = this.findDistributionRouterForTransport(transportId);
     if (!dist) {
@@ -413,7 +417,8 @@ export class RoomMediaCluster {
       producerId: pipedProducerId,
       rtpCapabilities,
       paused: true,
-      appData: { sourceProducerId },
+      ...(preferredLayers ? { preferredLayers } : {}),
+      appData: { sourceProducerId, transportId },
     });
 
     this.consumerOwnership.set(consumer.id, dist);

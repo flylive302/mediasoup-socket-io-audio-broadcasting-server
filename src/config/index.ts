@@ -196,9 +196,30 @@ const configSchema = z.object({
     (v) => (v === "" || v === undefined ? undefined : v),
     z.coerce.number().int().positive().default(2),
   ),
+  // Highest picture layer a Viewer's Auto choice may reach, per network type.
+  // A Viewer's explicit High lifts it.
+  LIVESTREAM_QUALITY_CEILING_WIFI: z.preprocess(
+    (v) => (v === "" || v === undefined ? undefined : v),
+    z.enum(["high", "low"]).default("high"),
+  ),
+  LIVESTREAM_QUALITY_CEILING_CELLULAR: z.preprocess(
+    (v) => (v === "" || v === undefined ? undefined : v),
+    z.enum(["high", "low"]).default("low"),
+  ),
   // picks ~1 per 300 ms per (sender, room); FE coalesces taps.
   RATE_LIMIT_LUCKY_NUMBER_PICKS_PER_WINDOW: z.coerce.number().default(1),
   RATE_LIMIT_LUCKY_NUMBER_PICKS_WINDOW_SECONDS: z.coerce.number().default(0.3),
+  // video:setQuality per (user, Room). Each switch makes the Host send a
+  // keyframe that every Viewer on that layer pays for; 3 covers a fast walk
+  // through the menu, anything sustained above 1/s is not a person.
+  RATE_LIMIT_VIDEO_QUALITY_PER_WINDOW: z.preprocess(
+    (v) => (v === "" || v === undefined ? undefined : v),
+    z.coerce.number().int().positive().default(3),
+  ),
+  RATE_LIMIT_VIDEO_QUALITY_WINDOW_SECONDS: z.preprocess(
+    (v) => (v === "" || v === undefined ? undefined : v),
+    z.coerce.number().positive().default(3),
+  ),
   // DM Typing indicator: ~1 per 2s per (sender, thread)
   RATE_LIMIT_TYPING_PER_WINDOW: z.coerce.number().default(1),
   RATE_LIMIT_TYPING_WINDOW_SECONDS: z.coerce.number().default(2),

@@ -348,6 +348,7 @@ describe("camera video end to end through a distribution router", () => {
         data: {
           producerId: r.produced.data.id,
           userId: String(SENDER_ID),
+          layers: 1,
         },
       }),
     );

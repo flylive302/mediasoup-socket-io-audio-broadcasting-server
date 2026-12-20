@@ -171,6 +171,16 @@ export function vp8SimulcastRtpParameters(): mediasoup.types.RtpParameters {
   } as unknown as mediasoup.types.RtpParameters;
 }
 
+// The Go Live shape (ADR 0072): 270×480 + 540×960, lowest layer first.
+export function vp8TwoLayerRtpParameters(): mediasoup.types.RtpParameters {
+  const params = vp8SimulcastRtpParameters();
+  params.encodings = params.encodings!.slice(1).map((e, i) => ({
+    ...e,
+    rid: `r${i}`,
+  }));
+  return params;
+}
+
 export function opusRtpParameters(): mediasoup.types.RtpParameters {
   return {
     mid: "1",
@@ -199,6 +209,7 @@ type GetGoLiveVerdict = (
   timeoutMs?: number,
 ) => Promise<GoLiveVerdict>;
 type GetUserSeat = (roomId: string, userId: string) => Promise<number | null>;
+type IsAllowed = (key: string, limit: number, windowSeconds: number) => Promise<boolean>;
 
 export interface World {
   ctx: AppContext;
@@ -208,6 +219,8 @@ export interface World {
     getGoLiveVerdict: Mock<GetGoLiveVerdict>;
   };
   seatRepository: { getUserSeat: Mock<GetUserSeat> };
+  /** Allows every request unless a test says otherwise. */
+  rateLimiter: { isAllowed: Mock<IsAllowed> };
   buildCluster(roomId: string, kind: RoomKind): Promise<RoomMediaCluster>;
   /** An Error makes the owner lookup reject (Laravel down). */
   setOwner(roomId: string, owner: number | Error): void;
@@ -260,6 +273,10 @@ export function createWorld(): World {
     ),
   };
 
+  const rateLimiter: World["rateLimiter"] = {
+    isAllowed: vi.fn<IsAllowed>(async () => true),
+  };
+
   const setOwner = (roomId: string, owner: number | Error) => {
     owners.set(roomId, owner);
     touchedRooms.add(roomId);
@@ -272,6 +289,7 @@ export function createWorld(): World {
   const ctx = {
     laravelClient: laravel,
     seatRepository,
+    rateLimiter,
     roomManager: { getRoom: (id: string) => clusters.get(id) },
     clientManager: { getClient: (socketId: string) => clients.get(socketId) },
     get cascadeCoordinator() {
@@ -289,6 +307,7 @@ export function createWorld(): World {
     clusters,
     laravel,
     seatRepository,
+    rateLimiter,
     // Same construction as RoomManager.doCreateRoom, flag read at this call.
     async buildCluster(roomId, kind) {
       const cluster = new RoomMediaCluster(

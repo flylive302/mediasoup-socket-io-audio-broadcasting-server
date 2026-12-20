@@ -5,6 +5,7 @@ import type { RoomMediaCluster } from "@src/domains/media/roomMediaCluster.js";
 import type { HandlerResult } from "@src/shared/handler.utils.js";
 import { config } from "@src/config/index.js";
 import { Errors } from "@src/shared/errors.js";
+import { videoLayerCount } from "./livestream-quality.js";
 
 export type Refused = { refused: HandlerResult };
 
@@ -89,16 +90,47 @@ export function gateVideoConsume(
   rtpCapabilities: mediasoup.types.RtpCapabilities,
   socket: Socket,
   context: AppContext,
-): Refused | { cluster: RoomMediaCluster } {
+): Refused | { cluster: RoomMediaCluster; producer: mediasoup.types.Producer } {
   const gate = refuseLivestreamVideo(roomId, socket, context);
   if ("refused" in gate) return gate;
 
   // Keeps video:consume from becoming a second path onto audio producers.
-  if (!gate.cluster.isVideoProducer(producerId)) {
+  const producer = gate.cluster.isVideoProducer(producerId)
+    ? gate.cluster.getProducer(producerId)
+    : undefined;
+  if (!producer || producer.closed) {
     return { refused: { success: false, error: Errors.CANNOT_CONSUME } };
   }
   if (!gate.cluster.canConsume(transportId, producerId, rtpCapabilities)) {
     return { refused: { success: false, error: Errors.CANNOT_CONSUME } };
   }
-  return gate;
+  return { cluster: gate.cluster, producer };
+}
+
+// GATE — pure. Every refusal past the Room checks reads as "not found", so a
+// Viewer cannot probe which consumer ids exist.
+export function gateVideoSetQuality(
+  roomId: string,
+  consumerId: string,
+  socket: Socket,
+  context: AppContext,
+): Refused | { consumer: mediasoup.types.Consumer; hostLayers: number } {
+  const gate = refuseLivestreamVideo(roomId, socket, context);
+  if ("refused" in gate) return gate;
+
+  const notFound: Refused = { refused: { success: false, error: Errors.CONSUMER_NOT_FOUND } };
+  const consumer = gate.cluster.getConsumer(consumerId);
+  if (!consumer || consumer.closed || consumer.kind !== "video") return notFound;
+  // Owned = on one of this socket's own transports; another socket of the same user is not.
+  const ownTransports = context.clientManager.getClient(socket.id)?.transports;
+  const transportId = consumer.appData.transportId;
+  if (typeof transportId !== "string" || !ownTransports?.has(transportId)) return notFound;
+
+  const sourceProducerId = consumer.appData.sourceProducerId;
+  const producer =
+    typeof sourceProducerId === "string" && gate.cluster.isVideoProducer(sourceProducerId)
+      ? gate.cluster.getProducer(sourceProducerId)
+      : undefined;
+  if (!producer || producer.closed) return notFound;
+  return { consumer, hostLayers: videoLayerCount(producer) };
 }
