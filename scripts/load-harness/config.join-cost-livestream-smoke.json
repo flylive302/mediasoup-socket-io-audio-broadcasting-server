@@ -1,0 +1,24 @@
+{
+  "_comment": [
+    "Local smoke for the Livestream entry cap: one Livestream Room takes 50 then 300 members at 20 joins/s (cap is 2/s).",
+    "Needs the Laravel stub (src/laravel-stub.mjs) and MSAB with LIVESTREAM_VIDEO_ENABLED=true, LARAVEL_API_URL at the stub and LIVESTREAM_ENTRY_MAX_PER_SEC equal to livestreamEntryMaxPerSec.",
+    "Run with LOAD_INTERNAL_KEY (= the stub's key). The Room id gets a run timestamp: MSAB dedupes entries per (room, user) for 300 s."
+  ],
+  "mode": "join-cost",
+  "livestream": true,
+  "livestreamEntryMaxPerSec": 2,
+  "target": {
+    "url": "http://localhost:3030",
+    "origin": "http://localhost:3000",
+    "environmentName": "load-test",
+    "expectedWorkers": 3,
+    "region": "ap-south-1"
+  },
+  "prometheus": { "url": null },
+  "fleet": { "processes": 2, "joinsPerSecond": 20 },
+  "ramp": {
+    "roomPrefix": "vr38ls",
+    "settleSeconds": 10,
+    "steps": [{ "members": 50 }, { "members": 300 }]
+  }
+}

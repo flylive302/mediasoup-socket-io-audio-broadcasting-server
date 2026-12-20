@@ -17,8 +17,8 @@ function emitWithAck(socket, event, payload, timeoutMs) {
 }
 
 export class JoinBot {
-  constructor({ id, url, origin, token, roomId, counters, log }) {
-    Object.assign(this, { id, url, origin, token, roomId, counters, log });
+  constructor({ id, url, origin, token, roomId, observeEntries = false, counters, log }) {
+    Object.assign(this, { id, url, origin, token, roomId, observeEntries, counters, log });
     this.stopped = false;
   }
 
@@ -41,6 +41,12 @@ export class JoinBot {
         this.counters.userJoinedReceived += 1;
         this.counters.userJoinedBytes += Buffer.byteLength(JSON.stringify(payload));
       });
+      // Only the one observer records: every member would receive the same fan-out.
+      if (this.observeEntries) {
+        this.socket.on('livestream:entry', (payload) => {
+          this.counters.entries.push({ at: Date.now(), userId: payload?.userId });
+        });
+      }
       this.socket.on('disconnect', (reason) => {
         if (!this.stopped) this.#err('disconnect', reason);
       });

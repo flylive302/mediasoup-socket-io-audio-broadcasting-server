@@ -20,9 +20,12 @@ import { PromClient } from './src/prom.mjs';
 import { botBoxCpuPct, sampleBotBoxCpu } from './src/bot-box-cpu.mjs';
 import { scrapeSelfChecks, selfCheckDelta } from './src/msab-scrape.mjs';
 import { readHostFigures } from './src/video-queries.mjs';
-import { JOIN_P95_GATE_MS, JoinCostRecorder } from './src/join-recorder.mjs';
+import { JOIN_P95_GATE_MS, JoinCostRecorder, entryCapVerdict, maxInSlidingWindow } from './src/join-recorder.mjs';
+import { registerOwner } from './src/stub-owner.mjs';
 
 const BOT_USER_ID_BASE = 9_000_000;
+const LIVESTREAM_OWNER_ID = 8_000_000; // outside the joiners' id range
+const OBSERVER_BOT_ID = 1; // the first joiner counts livestream:entry
 
 const { values: argv } = parseArgs({
   options: {
@@ -58,7 +61,10 @@ if (prom && !region) throw new Error('config.target.region is required when prom
 
 // The whole fleet joins at joinsPerSecond; each worker takes every `processes`-th join.
 const staggerMs = (processes * 1000) / joinsPerSecond;
-const roomId = `${config.ramp.roomPrefix}-0`;
+const livestream = config.livestream === true;
+const entryCap = config.livestreamEntryMaxPerSec ?? 2; // must match the MSAB env LIVESTREAM_ENTRY_MAX_PER_SEC
+// MSAB dedupes entries per (room, user) for 300 s: a reused Room id would get no entries and fake a pass.
+const roomId = livestream ? `${config.ramp.roomPrefix}-${Date.now()}-0` : `${config.ramp.roomPrefix}-0`;
 const sleep = (s) => new Promise((r) => setTimeout(r, s * 1000));
 
 function dryRun() {
@@ -73,6 +79,7 @@ const runDir = `runs/join-cost-${new Date().toISOString().replace(/[:.]/g, '-')}
 const workers = [];
 let nextBotId = 1;
 const joinsSeen = []; // per worker: joins already attributed to earlier steps
+const entriesSeen = [];
 
 function spawnWorkers() {
   for (let i = 0; i < processes; i++) {
@@ -82,6 +89,7 @@ function spawnWorkers() {
     });
     workers.push(w);
     joinsSeen.push(0);
+    entriesSeen.push(0);
   }
 }
 
@@ -98,16 +106,28 @@ function workerCall(w, msg, replyType) {
   });
 }
 
+// The observer never receives its own entry (emitToRoom excludes the sender), so it is not counted.
+let addedEligible = 0;
+
+function isEntryEligible(token) {
+  const p = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString('utf8'));
+  return p.entry_animation_id !== null || p.slides_id !== null;
+}
+
 async function addBots(count) {
+  addedEligible = 0;
   const perWorker = workers.map(() => []);
   for (let n = 0; n < count; n++) {
     const id = nextBotId++;
+    const token = mintProfileToken(jwtSecret, BOT_USER_ID_BASE + id);
+    if (id !== OBSERVER_BOT_ID && isEntryEligible(token)) addedEligible += 1;
     perWorker[(id - 1) % workers.length].push({
       id,
       roomId,
       url: config.target.url,
       origin: config.target.origin,
-      token: mintProfileToken(jwtSecret, BOT_USER_ID_BASE + id),
+      token,
+      observeEntries: livestream && id === OBSERVER_BOT_ID,
     });
   }
   await Promise.all(
@@ -143,10 +163,30 @@ function stepFigures(a, b, { stepIndex, membersTarget, previousMembers }) {
   const receivedBytes = c('userJoinedBytes', b) - c('userJoinedBytes', a);
   const membersConnected = c('botsConnected', b);
   // Join k (1-based, whole run) is seen by the k-1 members already present.
-  const expected = joins.length ? ((previousMembers + previousMembers + joins.length - 1) * joins.length) / 2 : 0;
+  const expected = joins.length && !livestream ? ((previousMembers + previousMembers + joins.length - 1) * joins.length) / 2 : 0;
 
   const reasons = {};
   for (const r of b.replies) for (const [k, n] of Object.entries(r.counters.errorReasons)) reasons[k] = (reasons[k] ?? 0) + n;
+  const entries = [];
+  b.replies.forEach((r, i) => {
+    entries.push(...r.counters.entries.slice(entriesSeen[i]));
+    entriesSeen[i] = r.counters.entries.length;
+  });
+  let livestreamEntries = null;
+  if (livestream) {
+    const joinTimes = joins.map((j) => j.at);
+    const burstSeconds = joinTimes.length ? (Math.max(...joinTimes) - Math.min(...joinTimes)) / 1000 : 0;
+    const maxIn1s = maxInSlidingWindow(entries.map((e) => e.at), 1000);
+    livestreamEntries = {
+      cap: entryCap,
+      eligible: addedEligible,
+      received: entries.length,
+      dropped: addedEligible - entries.length,
+      maxInSliding1s: maxIn1s,
+      burstSeconds,
+    };
+    livestreamEntries.verdict = entryCapVerdict(livestreamEntries);
+  }
   const joinMs = { p50: percentile(ms, 50), p95: percentile(ms, 95), p99: percentile(ms, 99), max: ms.length ? ms[ms.length - 1] : null };
   const dt = (b.at - a.at) / 1000;
   const botVcpu = (sum(b.replies, (r) => r.cpuMicros) - sum(a.replies, (r) => r.cpuMicros)) / 1e6 / dt;
@@ -165,6 +205,7 @@ function stepFigures(a, b, { stepIndex, membersTarget, previousMembers }) {
       expected,
       meanBytes: received > 0 ? receivedBytes / received : null,
     },
+    livestreamEntries,
     joinP95OverGate: joinMs.p95 !== null && joinMs.p95 > JOIN_P95_GATE_MS,
     errors: c('errors', b),
     errorReasons: reasons,
@@ -182,6 +223,7 @@ async function main() {
 
   mkdirSync(runDir, { recursive: true });
   const recorder = new JoinCostRecorder(runDir, { config, argv, runner: 'run-join-cost.mjs', roomId });
+  if (livestream) await registerOwner(config.target.url, roomId, LIVESTREAM_OWNER_ID);
   spawnWorkers();
   const recorded = [];
   let previousMembers = 0;
@@ -208,6 +250,7 @@ async function main() {
       `  members ${figures.membersConnected}/${step.members} · join p50/p95/p99 ${fmt(figures.joinMs.p50, 0)}/${fmt(figures.joinMs.p95, 0)}/${fmt(figures.joinMs.p99, 0)} ms · ` +
         `ack ${fmt(figures.lastJoin?.ackBytes, 0)} B (${fmt(figures.lastJoin?.participants, 0)} participants) · ` +
         `userJoined ${figures.userJoined.received}/${figures.userJoined.expected} · bot box ${fmt(figures.botBoxCpuPct, 1)} % · errors ${figures.errors}` +
+        `${figures.livestreamEntries ? ` · entries ${figures.livestreamEntries.received}/${figures.livestreamEntries.eligible} eligible, max ${figures.livestreamEntries.maxInSliding1s}/s, cap ${figures.livestreamEntries.verdict}` : ''}` +
         `${figures.joinP95OverGate ? ' · JOIN P95 > 1 s' : ''}`
     );
   }

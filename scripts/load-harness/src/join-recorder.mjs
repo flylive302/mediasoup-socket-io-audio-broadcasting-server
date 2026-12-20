@@ -7,6 +7,28 @@ import path from 'node:path';
 
 export const JOIN_P95_GATE_MS = 1000;
 
+/** Largest number of timestamps (ms) inside any sliding window of windowMs. */
+export function maxInSlidingWindow(timesMs, windowMs) {
+  const t = [...timesMs].sort((a, b) => a - b);
+  let best = 0;
+  for (let lo = 0, hi = 0; hi < t.length; hi++) {
+    while (t[hi] - t[lo] >= windowMs) lo++;
+    best = Math.max(best, hi - lo + 1);
+  }
+  return best;
+}
+
+/**
+ * MSAB's cap window is fixed and starts at its first entry, so two windows can
+ * straddle one sliding second: up to 2 x cap there.
+ */
+export function entryCapVerdict({ cap, eligible, received, maxInSliding1s, burstSeconds }) {
+  const withinSliding = maxInSliding1s <= 2 * cap;
+  const withinTotal = received <= cap * (Math.ceil(burstSeconds) + 1);
+  const droppedWhenExpected = !(eligible > cap * burstSeconds) || eligible - received > 0;
+  return withinSliding && withinTotal && droppedWhenExpected ? 'PASS' : 'FAIL';
+}
+
 function fmt(n, digits = 1) {
   if (n === undefined || n === null || Number.isNaN(n)) return '—';
   return Number(n).toFixed(digits);
@@ -62,6 +84,22 @@ export class JoinCostRecorder {
       ].join(' | ')} |`;
     });
 
+    const ls = steps.some((s) => s.livestreamEntries);
+    const lsTable = ls
+      ? [
+          '',
+          `## Livestream entry cap (cap ${steps[0].livestreamEntries.cap}/s per Room, observer = first joiner)`,
+          '',
+          'Verdict: PASS = max in any sliding 1 s <= 2 x cap AND received <= cap x (ceil(burst s) + 1) AND dropped > 0 when eligible > cap x burst s. Burst = first to last join ack of the step. The observer never receives its own entry, so it is not in eligible.',
+          '',
+          '| Step | Members target | Eligible | Received by observer | Dropped | Max in sliding 1 s | Burst s | Cap verdict |',
+          '|---|---|---|---|---|---|---|---|',
+          ...steps.map((s) => {
+            const e = s.livestreamEntries;
+            return `| ${[s.stepIndex, s.membersTarget, e.eligible, e.received, e.dropped, e.maxInSliding1s, fmt(e.burstSeconds, 1), e.verdict].join(' | ')} |`;
+          }),
+        ]
+      : [];
     const errors = steps.reduce((n, s) => n + s.errors, 0);
     const md = [
       '# Join-cost run (signaling only)',
@@ -71,6 +109,7 @@ export class JoinCostRecorder {
       '',
       header,
       ...rows,
+      ...lsTable,
       '',
       errors ? `Errors across the run: ${errors} (see steps.jsonl errorReasons).` : 'No join errors recorded.',
       '',

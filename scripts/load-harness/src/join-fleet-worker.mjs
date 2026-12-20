@@ -11,6 +11,7 @@ const counters = {
   joins: [],
   userJoinedReceived: 0,
   userJoinedBytes: 0,
+  entries: [],
 };
 
 const log = (line) => process.send({ type: 'log', line });
@@ -39,6 +40,7 @@ process.on('message', async (msg) => {
         ...counters,
         errorReasons: { ...counters.errorReasons },
         joins: counters.joins.map((j) => ({ ...j })),
+        entries: counters.entries.map((e) => ({ ...e })),
       },
       cpuMicros: user + system,
     });

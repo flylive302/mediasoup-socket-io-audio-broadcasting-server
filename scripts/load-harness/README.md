@@ -165,6 +165,24 @@ Since ticket 09 MSAB asks Laravel who owns a Room and what kind it is. The harne
 
 Livestream joins are flat by design: no `room:userJoined` roster is sent, so join cost does not grow with Room size. `config.join-cost-c7i-xlarge.json` targets an ordinary Audio Room (the stub answers `kind: 'audio'` for any Room it holds no owner for), so it still measures the Audio join path; do not expect its curve to say anything about Livestream joins.
 
+### Livestream join cost and the entry cap (video-rooms ticket 38)
+
+`config.join-cost-livestream-smoke.json` sets `"livestream": true`: `run-join-cost.mjs` registers the Room's owner (id 8,000,000, outside the joiners' range) with the stub via `src/stub-owner.mjs` (shared with `run-video.mjs`), so the Room answers `kind: 'livestream'`. Joins succeed without the owner present, so no owner bot is used. The Room id carries the run timestamp: MSAB dedupes entries per (Room, user) for 300 s, so a reused id would receive no entries and fake a pass.
+
+```bash
+KEY=$(openssl rand -hex 24)
+LARAVEL_INTERNAL_KEY=$KEY LARAVEL_STUB_PORT=3140 node src/laravel-stub.mjs
+# MSAB (repo root): LIVESTREAM_VIDEO_ENABLED=true LIVESTREAM_ENTRY_MAX_PER_SEC=2 LARAVEL_API_URL=http://127.0.0.1:3140 LARAVEL_INTERNAL_KEY=$KEY ...
+LOAD_HARNESS_ALLOW_TARGET=<host> LOAD_JWT_SECRET=<secret> LOAD_INTERNAL_KEY=$KEY LARAVEL_STUB_PORT=3140 \
+  node run-join-cost.mjs --config config.join-cost-livestream-smoke.json
+```
+
+The first joiner is the one observer that records every `livestream:entry`. SUMMARY.md adds, per step: eligible joiners (profile has `entry_animation_id` or `slides_id`, read from the same deterministic token; the observer itself is excluded because MSAB never sends a sender its own entry), received by the observer, dropped, max entries in any sliding 1 s, burst seconds (first to last join ack), and a cap verdict. `livestreamEntryMaxPerSec` (default 2) must equal MSAB's `LIVESTREAM_ENTRY_MAX_PER_SEC`.
+
+**PASS** when max in any sliding 1 s is at most 2 x cap (MSAB's window is fixed and starts at its first entry, so two windows can straddle one sliding second), AND received is at most cap x (ceil(burst s) + 1), AND dropped > 0 whenever eligible > cap x burst s. Otherwise FAIL.
+
+Livestream joins are flat by design: the ack carries no roster (0 participants, constant size) and `room:userJoined` is not fanned out, so the userJoined columns read 0.
+
 ### Modes
 
 Sizes and bitrates copy the spike page's sender (frontend `composables/livestream/spikeEncodings.ts`).
@@ -256,6 +274,7 @@ in ap-south-1 read 2026-12-15: spot vCPU (`L-34B43A08`) 512, on-demand (`L-1216C
 | `config.video-smoke-{360p,480p,simulcast}.json` | 1 Room × (1 Host + 6 Viewers, 2 canaries), 150 s | local MSAB, no Prometheus; prefixes `vr03sm360` / `vr03sm480` / `vr03smsim` |
 | `config.video-ramp-{360p,480p,simulcast}-c7i-xlarge.json` | 6 Rooms, 17 → 700 Viewers per Room (102 → 4,200 Viewers), 600 s holds | run day; identical steps, own prefix each (`vr03v360`, `vr03v480`, `vr03vsim`) |
 | `config.join-cost-smoke.json` | 10 → 25 → 50 members | local |
+| `config.join-cost-livestream-smoke.json` | 50 → 300 members at 20 joins/s, Livestream Room, entry-cap verdict | local (needs stub) |
 | `config.join-cost-c7i-xlarge.json` | 100 → 500 → 1,000 members at 10 joins/s | run day; prefix `vr03join` |
 
 All of them omit `fleet.userIdBase`; `run-video.mjs` and `run-join-cost.mjs` refuse a config that sets it.

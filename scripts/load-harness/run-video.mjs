@@ -24,7 +24,7 @@ import { BOT_BOX_CPU_VOID_PCT, botBoxCpuPct, sampleBotBoxCpu } from './src/bot-b
 import { BOT_BOX_TIME_LEAD_SECONDS, startTimeWatch, timeUpsetFigures } from './src/bot-box-time.mjs';
 import { scrapeSelfChecks, selfCheckDelta } from './src/msab-scrape.mjs';
 import { evaluateVideoStep, readHostFigures } from './src/video-queries.mjs';
-import { DEFAULT_STUB_PORT } from './src/laravel-stub.mjs';
+import { registerOwner as registerOwnerAt, stubUrl as stubUrlOf } from './src/stub-owner.mjs';
 import { VideoRunRecorder } from './src/video-recorder.mjs';
 
 // vCPU per Viewer measured by bot-cpu-probe.mjs (README § Bot box sizing). Every
@@ -79,21 +79,8 @@ function dryRun() {
   console.log(`LARAVEL_API_URL=${stubUrl()}   (src/laravel-stub.mjs, reachable from MSAB)`);
 }
 
-// The stub runs beside MSAB: same host as target.url.
-function stubUrl() {
-  return `http://${new URL(config.target.url).hostname}:${process.env.LARAVEL_STUB_PORT ?? DEFAULT_STUB_PORT}`;
-}
-
-async function registerOwner(roomId, ownerId) {
-  const key = process.env.LOAD_INTERNAL_KEY;
-  if (!key) throw new Error('LOAD_INTERNAL_KEY (= the stub\'s LARAVEL_INTERNAL_KEY) is required to register Livestream Rooms.');
-  const res = await fetch(`${stubUrl()}/__harness/rooms/${encodeURIComponent(roomId)}/owner`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', 'x-internal-key': key },
-    body: JSON.stringify({ ownerId }),
-  });
-  if (!res.ok) throw new Error(`Laravel stub refused owner registration for ${roomId}: ${res.status}`);
-}
+const stubUrl = () => stubUrlOf(config.target.url);
+const registerOwner = (roomId, ownerId) => registerOwnerAt(config.target.url, roomId, ownerId);
 
 const runDir = `runs/video-${config.mode}-${new Date().toISOString().replace(/[:.]/g, '-')}`;
 const workers = [];
