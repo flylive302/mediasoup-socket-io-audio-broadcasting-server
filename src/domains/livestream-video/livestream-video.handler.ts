@@ -15,6 +15,8 @@ import {
 import { produceVideo } from "./video-produce.execute.js";
 import { livestreamEndHandler } from "./livestream-end.handler.js";
 import { videoCloseProducerHandler } from "./video-close-producer.handler.js";
+import { videoSetQualityHandler } from "./video-set-quality.handler.js";
+import { defaultSpatialLayer, videoLayerCount } from "./livestream-quality.js";
 
 
 const videoProduceHandler = createHandler(
@@ -44,7 +46,7 @@ const videoProduceHandler = createHandler(
     );
     if ("refused" in produced) return produced.refused;
     // Local only and sender excluded: video never relays across instances.
-    socket.local.to(roomId).emit("video:newProducer", videoProducerEvent(produced.producer, socket));
+    socket.local.to(roomId).emit("video:newProducer", newProducerPayload(produced.producer, socket));
     // After the announce, so Viewers switch to the new picture before the old one's close lands.
     produced.displaced?.close();
 
@@ -67,9 +69,12 @@ const videoConsumeHandler = createHandler(
     if ("refused" in gate) return gate.refused;
 
     // EXECUTE — no ClientLeg: video must stay out of audio-quality sampling.
+    const hostLayers = videoLayerCount(gate.producer);
     let consumer: mediasoup.types.Consumer;
     try {
-      consumer = await gate.cluster.consume(transportId, producerId, rtpCapabilities);
+      consumer = await gate.cluster.consume(transportId, producerId, rtpCapabilities, undefined, {
+        spatialLayer: defaultSpatialLayer(hostLayers),
+      });
     } catch (err) {
       if (!isClosedTransportError(err)) throw err;
       logger.info({ roomId, transportId }, "video:consume raced a closed transport — benign");
@@ -93,11 +98,16 @@ export const livestreamVideoHandler = (socket: Socket, context: AppContext): voi
   socket.on("video:produce", videoProduceHandler(socket, context));
   socket.on("video:consume", videoConsumeHandler(socket, context));
   socket.on("video:closeProducer", videoCloseProducerHandler(socket, context));
+  socket.on("video:setQuality", videoSetQualityHandler(socket, context));
   socket.on("livestream:end", livestreamEndHandler(socket, context));
 };
 
-function videoProducerEvent(producer: mediasoup.types.Producer, socket: Socket) {
+function producerClosedPayload(producer: mediasoup.types.Producer, socket: Socket) {
   return { producerId: producer.id, userId: String(socket.data.user.id) };
+}
+
+function newProducerPayload(producer: mediasoup.types.Producer, socket: Socket) {
+  return { ...producerClosedPayload(producer, socket), layers: videoLayerCount(producer) };
 }
 
 function reactOnVideoProducerClose(
@@ -105,7 +115,7 @@ function reactOnVideoProducerClose(
   socket: Socket,
   roomId: string,
 ): void {
-  const event = videoProducerEvent(producer, socket);
+  const event = producerClosedPayload(producer, socket);
   // observer "close", not "transportclose": only the observer fires on a bare producer.close().
   producer.observer.on("close", () => {
     socket.local.to(roomId).emit("video:producerClosed", event);

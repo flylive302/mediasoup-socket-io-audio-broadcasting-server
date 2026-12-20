@@ -146,6 +146,13 @@ export const videoConsumeSchema = z.object({
   rtpCapabilities: rtpCapabilitiesSchema,
 });
 
+export const videoSetQualitySchema = z.object({
+  roomId: roomIdSchema,
+  consumerId: z.string().uuid(),
+  choice: z.enum(["auto", "high", "low", "audio_only"]),
+  network: z.enum(["wifi", "cellular", "unknown"]),
+});
+
 export const videoCloseProducerSchema = z.object({
   roomId: roomIdSchema,
   producerId: z.string().uuid(),

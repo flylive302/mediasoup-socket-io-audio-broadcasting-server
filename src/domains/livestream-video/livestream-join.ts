@@ -1,4 +1,9 @@
 import type { RoomMediaCluster } from "@src/domains/media/roomMediaCluster.js";
+import {
+  qualityCeilings,
+  videoLayerCount,
+  type QualityCeilings,
+} from "./livestream-quality.js";
 
 export interface LivestreamJoinView {
   kind: "livestream";
@@ -7,6 +12,11 @@ export interface LivestreamJoinView {
     userId: string;
     audioProducerId: string | null;
     videoProducerId: string | null;
+  };
+  quality: {
+    // Encodings on the Host's picture; null while there is no picture.
+    hostLayers: number | null;
+    ceilings: QualityCeilings;
   };
 }
 
@@ -29,10 +39,16 @@ export function livestreamJoinView(
       ?.producerId ?? null;
   const videoProducerId =
     userId === "" ? null : cluster.getVideoProducerIdOf(Number(userId));
+  const videoProducer =
+    videoProducerId === null ? undefined : cluster.getProducer(videoProducerId);
 
   return {
     kind: "livestream",
     viewerCount: participantCount ?? 0,
     host: { userId, audioProducerId, videoProducerId },
+    quality: {
+      hostLayers: videoProducer ? videoLayerCount(videoProducer) : null,
+      ceilings: qualityCeilings(),
+    },
   };
 }
