@@ -1,6 +1,7 @@
 import type * as mediasoup from "mediasoup";
 import type { Socket } from "socket.io";
 import type { AppContext } from "@src/context.js";
+import { config } from "@src/config/index.js";
 import type { RoomMediaCluster } from "@src/domains/media/roomMediaCluster.js";
 import { logger } from "@src/infrastructure/logger.js";
 import { Errors } from "@src/shared/errors.js";
@@ -28,6 +29,7 @@ export async function produceVideo(
     producer = await transport.produce({
       kind: "video",
       rtpParameters,
+      keyFrameRequestDelay: config.LIVESTREAM_KEYFRAME_REQUEST_DELAY_MS,
       appData: { userId, livestreamVideo: true },
     });
   } catch (err) {

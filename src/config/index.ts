@@ -206,6 +206,13 @@ const configSchema = z.object({
     (v) => (v === "" || v === undefined ? undefined : v),
     z.enum(["high", "low"]).default("low"),
   ),
+  // Min gap per layer across Viewers; mediasoup defers, never drops, and a switching Viewer keeps its
+  // old layer. Capped at 2 s: a Viewer with no layer (join, Show picture after Sound only) can wait the
+  // full delay, and the frontend gives up on a fresh frame after 4 s (LIVESTREAM_FRESH_FRAME_TIMEOUT_MS).
+  LIVESTREAM_KEYFRAME_REQUEST_DELAY_MS: z.preprocess(
+    (v) => (v === "" || v === undefined ? undefined : v),
+    z.coerce.number().int().min(0).max(2000).default(1000),
+  ),
   // picks ~1 per 300 ms per (sender, room); FE coalesces taps.
   RATE_LIMIT_LUCKY_NUMBER_PICKS_PER_WINDOW: z.coerce.number().default(1),
   RATE_LIMIT_LUCKY_NUMBER_PICKS_WINDOW_SECONDS: z.coerce.number().default(0.3),

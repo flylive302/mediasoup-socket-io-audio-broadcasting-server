@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type * as mediasoup from "mediasoup";
 import type { RoomMediaCluster } from "@src/domains/media/roomMediaCluster.js";
 import { config } from "@src/config/index.js";
@@ -40,6 +40,12 @@ type MutableCeilings = {
   LIVESTREAM_QUALITY_CEILING_CELLULAR: "high" | "low";
 };
 const originalCeilings = { ...(config as unknown as MutableCeilings) };
+type MutableKeyframeDelay = { LIVESTREAM_KEYFRAME_REQUEST_DELAY_MS: number };
+const originalKeyframeDelay = config.LIVESTREAM_KEYFRAME_REQUEST_DELAY_MS;
+
+function setKeyframeDelay(ms: number): void {
+  (config as unknown as MutableKeyframeDelay).LIVESTREAM_KEYFRAME_REQUEST_DELAY_MS = ms;
+}
 
 function setCeilings(c: Ceilings): void {
   const m = config as unknown as MutableCeilings;
@@ -50,6 +56,7 @@ function setCeilings(c: Ceilings): void {
 afterEach(async () => {
   await world?.closeAll();
   restoreLivestreamFlags();
+  setKeyframeDelay(originalKeyframeDelay);
   setCeilings({
     wifi: originalCeilings.LIVESTREAM_QUALITY_CEILING_WIFI,
     cellular: originalCeilings.LIVESTREAM_QUALITY_CEILING_CELLULAR,
@@ -555,5 +562,73 @@ describe("video:setQuality rate limit (each switch costs the Host a keyframe)", 
     await setQuality(viewer, randomUUID(), "high", "wifi");
 
     expect(world.rateLimiter.isAllowed).not.toHaveBeenCalled();
+  });
+});
+
+describe("Host keyframe requests are spaced by the configured delay (video producer only)", () => {
+  async function hostWithSendTransport() {
+    setLivestreamFlag(true);
+    world = createWorld();
+    const cluster = await world.buildCluster(LIVE_ROOM, "livestream");
+    world.setHost(LIVE_ROOM, HOST_ID);
+    const host = world.addSocket({ userId: HOST_ID, rooms: [LIVE_ROOM], preseedProducers: true });
+    const sendId = await createTransport(host, LIVE_ROOM, "producer");
+    // mediasoup's dump does not report keyFrameRequestDelay, so read it off the produce call.
+    const produceSpy = vi.spyOn(cluster.getTransport(sendId)!, "produce");
+    return { cluster, host, sendId, produceSpy };
+  }
+
+  it("video:produce creates the Host's producer with the configured delay", async () => {
+    setKeyframeDelay(750);
+    const { cluster, host, sendId, produceSpy } = await hostWithSendTransport();
+
+    const ack = await host.call("video:produce", {
+      roomId: LIVE_ROOM,
+      transportId: sendId,
+      kind: "video",
+      rtpParameters: vp8TwoLayerRtpParameters(),
+    });
+
+    expect(ack.success).toBe(true);
+    expect(produceSpy).toHaveBeenCalledTimes(1);
+    expect(produceSpy.mock.calls[0]![0]).toMatchObject({ kind: "video", keyFrameRequestDelay: 750 });
+    expect(cluster.getProducer(ack.data.id as string)?.closed).toBe(false);
+  });
+
+  it("audio:produce in the same Room gets no delay", async () => {
+    setKeyframeDelay(750);
+    const { host, sendId, produceSpy } = await hostWithSendTransport();
+
+    const ack = await host.call("audio:produce", {
+      roomId: LIVE_ROOM,
+      transportId: sendId,
+      kind: "audio",
+      rtpParameters: opusRtpParameters(),
+    });
+
+    expect(ack.success).toBe(true);
+    expect(produceSpy).toHaveBeenCalledTimes(1);
+    expect(produceSpy.mock.calls[0]![0]).not.toHaveProperty("keyFrameRequestDelay");
+  });
+
+  it("with the longest delay, a Viewer's layer switch requests are accepted and the consumer stays unpaused", async () => {
+    setKeyframeDelay(2000);
+    const { cluster, viewer, producerId } = await liveRoom("two-layer");
+    const consumer = await consumeHost(viewer, cluster, producerId);
+    await viewer.call("consumer:resume", { roomId: LIVE_ROOM, consumerId: consumer.id });
+
+    expect(await setQuality(viewer, consumer.id, "high", "wifi")).toEqual({
+      success: true,
+      data: { applied: "high" },
+    });
+    expect(consumer.preferredLayers?.spatialLayer).toBe(1);
+    expect(consumer.paused).toBe(false);
+
+    expect(await setQuality(viewer, consumer.id, "low", "wifi")).toEqual({
+      success: true,
+      data: { applied: "low" },
+    });
+    expect(consumer.preferredLayers?.spatialLayer).toBe(0);
+    expect(consumer.paused).toBe(false);
   });
 });
