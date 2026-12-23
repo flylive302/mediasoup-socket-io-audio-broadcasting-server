@@ -20,6 +20,17 @@ import type { Logger } from "pino";
 import type { LaravelClient } from "@src/integrations/laravelClient.js";
 import type { RoomStatusUpdate } from "@src/integrations/types.js";
 
+export function endedStatus(): RoomStatusUpdate {
+  return {
+    is_live: false,
+    participant_count: 0,
+    ended_at: new Date().toISOString(),
+    hosting_region: null,
+    hosting_ip: null,
+    hosting_port: null,
+  };
+}
+
 export class StatusCoalescer {
   /** roomId → latest pending status update (last write wins within a window). */
   private readonly pending = new Map<string, RoomStatusUpdate>();
@@ -68,6 +79,14 @@ export class StatusCoalescer {
 
   unmute(roomId: string): void {
     this.muted.delete(roomId);
+  }
+
+  /**
+   * The one post that goes past a mute, for a Room this box gave away. Only when no box
+   * owns it: it would end a Room that is live somewhere else.
+   */
+  postEnded(roomId: string): Promise<void> {
+    return this.send(roomId, endedStatus());
   }
 
   /** Resolves once no post of this Room is on its way. Uncapped. */

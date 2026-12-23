@@ -163,7 +163,7 @@ describe("RoomManager — a Room that moves to another box", () => {
   function moving() {
     const world = makeRoomManager(["held"]);
     world.rm.setRoomRegistry(world.registry as any);
-    world.rm.markMoved("held");
+    world.rm.markMovingAway("held");
     return world;
   }
 
@@ -181,24 +181,24 @@ describe("RoomManager — a Room that moves to another box", () => {
 
   it("gives up only the claim of that Room", async () => {
     const { rm, registry } = moving();
-    expect(rm.isMoved("held")).toBe(true);
+    expect(rm.isMovingAway("held")).toBe(true);
     expect(rm.isClaimReleased("held")).toBe(false);
 
-    await rm.releaseMovedRoom("held");
+    await rm.releaseRoomClaim("held");
 
     expect(registry.releaseOwnership).toHaveBeenCalledExactlyOnceWith(["held"], "self");
     expect(rm.isClaimReleased("held")).toBe(true);
-    expect(rm.isMoved("held")).toBe(true);
+    expect(rm.isMovingAway("held")).toBe(true);
   });
 
   it("carries out the skipped close when the Room stays after all", async () => {
     const { rm, effects } = moving();
     await rm.closeRoom("held", "livestream_ended");
 
-    rm.unmarkMoved("held");
+    rm.unmarkMovingAway("held");
     await vi.advanceTimersByTimeAsync(0);
 
-    expect(rm.isMoved("held")).toBe(false);
+    expect(rm.isMovingAway("held")).toBe(false);
     expect(effects.emit).toHaveBeenCalledWith(
       "room:closed",
       expect.objectContaining({ roomId: "held", reason: "livestream_ended" }),
@@ -207,14 +207,14 @@ describe("RoomManager — a Room that moves to another box", () => {
 
   it("closes nothing on unmark when no close was skipped, or the Room left", async () => {
     const quiet = moving();
-    quiet.rm.unmarkMoved("held");
+    quiet.rm.unmarkMovingAway("held");
     await vi.advanceTimersByTimeAsync(0);
     expect(quiet.effects.emit).not.toHaveBeenCalled();
 
     const left = moving();
     await left.rm.closeRoom("held", "inactivity");
     await left.rm.evictLocalRoom("held");
-    left.rm.unmarkMoved("held");
+    left.rm.unmarkMovingAway("held");
     await vi.advanceTimersByTimeAsync(0);
     expect(left.effects.stateRead).not.toHaveBeenCalled();
     expect(left.effects.emit).not.toHaveBeenCalled();
@@ -230,7 +230,7 @@ describe("RoomManager — a Room that moves to another box", () => {
     await vi.advanceTimersByTimeAsync(HEARTBEAT_MS);
     expect(registry.refreshOwnership).toHaveBeenCalledOnce();
 
-    rm.markMoved("held");
+    rm.markMovingAway("held");
     answer("reclaimed");
     await vi.advanceTimersByTimeAsync(0);
 
@@ -241,7 +241,7 @@ describe("RoomManager — a Room that moves to another box", () => {
   it("a shutdown also gives up the claim of a Room whose move it cuts short", async () => {
     const { rm, registry } = makeRoomManager(["held", "other"]);
     rm.setRoomRegistry(registry as any);
-    rm.markMoved("held");
+    rm.markMovingAway("held");
     await rm.evictLocalRoom("held");
 
     await rm.releaseOwnership();

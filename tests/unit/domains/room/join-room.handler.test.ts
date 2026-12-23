@@ -92,7 +92,7 @@ function createMockContext(remoteSockets: unknown[] = []) {
       sockets: { sockets: new Map() },
     },
     roomManager: {
-      isMoved: vi.fn().mockReturnValue(false),
+      isMovingAway: vi.fn().mockReturnValue(false),
       getRoom: vi.fn().mockReturnValue(null),
       getOrCreateRoom: vi
         .fn()
@@ -1074,7 +1074,7 @@ describe("joinRoomHandler — the Room moves to another box", () => {
   function worldWhereMarkFalls(movedAfter: "start" | "getOwner" | "claim" | "create" | "state") {
     const ctx = createMockContext();
     let moved = movedAfter === "start";
-    ctx.roomManager.isMoved = vi.fn(() => moved);
+    ctx.roomManager.isMovingAway = vi.fn(() => moved);
     const markAfter = <T>(point: string, value: T) =>
       vi.fn(async () => {
         if (point === movedAfter) moved = true;

@@ -225,6 +225,36 @@ describe("StatusCoalescer — a Room that moved to another box", () => {
     expect(laravel.updateRoomStatus).toHaveBeenCalledExactlyOnceWith("r1", live(2));
   });
 
+  it("postEnded goes past the mute, once, and the mute stays", async () => {
+    vi.useFakeTimers({ now: new Date("2026-01-02T03:04:05.000Z") });
+    const laravel = createMockLaravel();
+    const coalescer = new StatusCoalescer(laravel, logger, WINDOW_MS);
+    coalescer.mute("moved");
+
+    await coalescer.postEnded("moved");
+    await coalescer.flushNow("moved", live(1));
+
+    expect(laravel.updateRoomStatus).toHaveBeenCalledExactlyOnceWith("moved", {
+      is_live: false,
+      participant_count: 0,
+      ended_at: "2026-01-02T03:04:05.000Z",
+      hosting_region: null,
+      hosting_ip: null,
+      hosting_port: null,
+    });
+    vi.useRealTimers();
+  });
+
+  it("a shutdown waits for a postEnded on its way", async () => {
+    const laravel = slowLaravel();
+    const coalescer = new StatusCoalescer(laravel as never, logger, WINDOW_MS);
+    void coalescer.postEnded("moved");
+    const stopped = coalescer.stop();
+    expect(await isSettled(stopped)).toBe(false);
+    laravel.endPost[0]!();
+    expect(await isSettled(stopped)).toBe(true);
+  });
+
   it("whenSent waits for the posts of that Room only", async () => {
     const laravel = slowLaravel();
     const coalescer = new StatusCoalescer(laravel as never, logger, WINDOW_MS);

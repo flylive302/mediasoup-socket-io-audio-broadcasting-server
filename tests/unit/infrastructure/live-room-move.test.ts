@@ -60,27 +60,31 @@ function box(roomIds: string[]) {
     }),
   };
 
-  const b = { releaseFails: false };
+  const b = { failedReleases: 0, present: 0, owner: null as string | null };
+  /** Rooms this box reported as ended. */
+  const ended: string[] = [];
   const mover = new LiveRoomMover({
     logger: { info: vi.fn(), warn, error: vi.fn() },
     laravel,
     rooms: {
       listRoomIds: () => [...held],
       isCascaded: (id) => id.startsWith("cascaded"),
-      markMoved: (id) => {
+      livestreamHostOf: (id) => (id.startsWith("live") && held.has(id) ? "7" : null),
+      markMovingAway: (id) => {
         log.push(`mark ${id}`);
         marked.add(id);
       },
-      unmarkMoved: (id) => {
+      unmarkMovingAway: (id) => {
         if (marked.delete(id)) log.push(`unmark ${id}`);
       },
       evictLocalRoom: async (id) => {
         held.delete(id);
         await step("evict")(id);
       },
-      releaseMovedRoom: async (id) => {
+      releaseRoomClaim: async (id) => {
         await step("release")(id);
-        return { rooms: 1, released: b.releaseFails ? 0 : 1, failed: b.releaseFails ? 1 : 0 };
+        const failed = b.failedReleases-- > 0 ? 1 : 0;
+        return { rooms: 1, released: 1 - failed, failed };
       },
     },
     status: {
@@ -92,10 +96,21 @@ function box(roomIds: string[]) {
         muted.delete(id);
       },
       whenSent: step("status sent"),
+      postEnded: async (id) => {
+        ended.push(id);
+      },
     },
     socketsInRoom: (id) => sockets.get(id) ?? [],
     whenDisconnectsReach: (stage, id) => step(stage)(id),
     whenBroadcastIdle: step("hls idle"),
+    countPresent: async (id) => {
+      await step("count")(id);
+      return b.present;
+    },
+    ownerOf: async (id) => {
+      await step("owner")(id);
+      return b.owner;
+    },
   });
 
   return Object.assign(b, {
@@ -110,6 +125,7 @@ function box(roomIds: string[]) {
     sockets,
     makeSocket,
     warn,
+    ended,
   });
 }
 
@@ -149,7 +165,7 @@ describe("LiveRoomMover — one Room", () => {
     let finish!: () => void;
     b.on["left"] = () => new Promise<void>((resolve) => (finish = resolve));
     b.mover.start();
-    await vi.advanceTimersByTimeAsync(T.stepCapMs - 1);
+    await vi.advanceTimersByTimeAsync(T.handOverMs - 1);
     expect(b.log).not.toContain("evict 1");
     expect(b.mover.busy).toBe(true);
 
@@ -200,12 +216,63 @@ describe("LiveRoomMover — one Room", () => {
   );
 });
 
-describe("LiveRoomMover — a claim Redis would not delete", () => {
-  it("is reported with its Room", async () => {
+describe("LiveRoomMover — the time between the cut and the claim release", () => {
+  const hangs = ["left", "status sent", "evict", "hls idle"];
+
+  it("is one deadline for all steps, and each step still starts", async () => {
     const b = box(["1"]);
-    b.releaseFails = true;
+    for (const step of hangs) b.on[step] = never;
+    b.mover.start();
+    await vi.advanceTimersByTimeAsync(2_499);
+    expect(b.log).not.toContain("evict 1");
+
+    await vi.advanceTimersByTimeAsync(20);
+    expect(b.log.slice(-3)).toEqual(["evict 1", "hls idle 1", "release 1"]);
+    expect(b.mover.busy).toBe(false);
+  });
+
+  it("gives a later step what the earlier ones left", async () => {
+    const b = box(["1"]);
+    b.on["left"] = () => new Promise((resolve) => setTimeout(resolve, 2_000));
+    b.on["evict"] = never;
+    b.mover.start();
+    await vi.advanceTimersByTimeAsync(2_499);
+    expect(b.log).toContain("evict 1");
+    expect(b.log).not.toContain("release 1");
+    await vi.advanceTimersByTimeAsync(20);
+    expect(b.log).toContain("release 1");
+  });
+});
+
+describe("LiveRoomMover — a claim Redis would not delete", () => {
+  const releases = (log: string[]) => log.filter((l) => l === "release 1").length;
+
+  it("is tried once more", async () => {
+    const b = box(["1"]);
+    b.failedReleases = 1;
     b.mover.start();
     await vi.advanceTimersByTimeAsync(0);
+    expect(releases(b.log)).toBe(2);
+    expect(b.warn).not.toHaveBeenCalled();
+  });
+
+  it("is tried once more when the first try hangs", async () => {
+    const b = box(["1"]);
+    let tries = 0;
+    b.on["release"] = () => (++tries === 1 ? never() : Promise.resolve());
+    b.mover.start();
+    await vi.advanceTimersByTimeAsync(LONG);
+    expect(releases(b.log)).toBe(2);
+    expect(b.warn).not.toHaveBeenCalled();
+    expect(b.mover.busy).toBe(false);
+  });
+
+  it("is reported with its Room after two tries", async () => {
+    const b = box(["1"]);
+    b.failedReleases = Infinity;
+    b.mover.start();
+    await vi.advanceTimersByTimeAsync(LONG);
+    expect(releases(b.log)).toBe(2);
     expect(warnedSteps(b.warn)).toEqual(["claim release 1"]);
   });
 });
@@ -213,11 +280,11 @@ describe("LiveRoomMover — a claim Redis would not delete", () => {
 describe("LiveRoomMover — what Laravel answers", () => {
   const touched = (log: string[]) => log.filter((l) => /^(close|mute|evict|release)/.test(l));
 
-  it("kept: unmarks the Room, leaves its users alone and does not ask again", async () => {
+  it("kept: unmarks the Room, leaves its users alone and does not ask again soon", async () => {
     const b = box(["1"]);
     b.answers.set("1", ["kept"]);
     const totals = b.mover.start();
-    await vi.advanceTimersByTimeAsync(LONG);
+    await vi.advanceTimersByTimeAsync(T.keptRetryMs - 1);
     expect(b.log).toEqual(["mark 1", "repin 1", "unmark 1"]);
     expect(totals).toEqual({ moved: 0, kept: 1, supported: true });
   });
@@ -250,7 +317,7 @@ describe("LiveRoomMover — what Laravel answers", () => {
       const b = box(["1"]);
       b.answers.set("1", ["failed", second]);
       b.mover.start();
-      await vi.advanceTimersByTimeAsync(LONG);
+      await vi.advanceTimersByTimeAsync(T.keptRetryMs);
       expect(b.log).toEqual(["mark 1", "repin 1", "repin 1", "unmark 1", "pin 1"]);
     },
   );
@@ -259,7 +326,7 @@ describe("LiveRoomMover — what Laravel answers", () => {
     const b = box(["1"]);
     b.laravel.repinRoom.mockImplementation(never);
     const totals = b.mover.start();
-    await vi.advanceTimersByTimeAsync(LONG);
+    await vi.advanceTimersByTimeAsync(2 * T.repinTimeoutMs + T.repinRetryDelayMs);
     expect(b.laravel.repinRoom).toHaveBeenCalledTimes(2);
     expect(totals.kept).toBe(1);
     expect(b.laravel.assertRoomPin).toHaveBeenCalledOnce();
@@ -280,6 +347,107 @@ describe("LiveRoomMover — what Laravel answers", () => {
     land();
     await vi.advanceTimersByTimeAsync(0);
     expect(b.log).toContain("release 1");
+  });
+});
+
+describe("LiveRoomMover — a Room that stayed is tried again in the same drain", () => {
+  const asksOf = (b: ReturnType<typeof box>, id: string) =>
+    b.laravel.repinRoom.mock.calls.filter(([asked]) => asked === id).length;
+
+  it("10 s later, and the totals then count it as moved only", async () => {
+    const b = box(["1"]);
+    b.answers.set("1", ["kept", "kept"]);
+    const totals = b.mover.start();
+    await vi.advanceTimersByTimeAsync(9_999);
+    expect(asksOf(b, "1")).toBe(1);
+    expect(totals).toEqual({ moved: 0, kept: 1, supported: true });
+
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(asksOf(b, "1")).toBe(2);
+    expect(totals).toEqual({ moved: 0, kept: 1, supported: true });
+
+    await vi.advanceTimersByTimeAsync(11_000);
+    expect(b.log.at(-1)).toBe("release 1");
+    expect(totals).toEqual({ moved: 1, kept: 0, supported: true });
+    expect(JSON.parse(JSON.stringify(totals))).toEqual({ moved: 1, kept: 0, supported: true });
+  });
+
+  it("counts as kept until the later try succeeds", async () => {
+    const b = box(["1"]);
+    let answer!: (a: RepinRoomAnswer) => void;
+    b.answers.set("1", ["kept", new Promise((resolve) => (answer = resolve))]);
+    const totals = b.mover.start();
+    await vi.advanceTimersByTimeAsync(11_000);
+    expect(asksOf(b, "1")).toBe(2);
+    expect(totals.kept).toBe(1);
+    answer("moved");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(totals).toEqual({ moved: 1, kept: 0, supported: true });
+  });
+
+  it("not after another Room showed that Laravel is too old", async () => {
+    const b = box(["1", "2"]);
+    b.answers.set("1", ["kept"]);
+    b.answers.set("2", ["unsupported"]);
+    const totals = b.mover.start();
+    await vi.advanceTimersByTimeAsync(LONG);
+    expect(b.laravel.repinRoom).toHaveBeenCalledTimes(2);
+    expect(totals).toEqual({ moved: 0, kept: 2, supported: false });
+  });
+
+  it.each(["stop", "cancel"] as const)("not after %s", async (end) => {
+    const b = box(["1"]);
+    b.answers.set("1", ["kept"]);
+    b.mover.start();
+    await vi.advanceTimersByTimeAsync(1_000);
+    b.mover[end]();
+    await vi.advanceTimersByTimeAsync(LONG);
+    expect(asksOf(b, "1")).toBe(1);
+  });
+
+  it("leaves the count at once when it closes by itself", async () => {
+    const b = box(["1", "2"]);
+    b.answers.set("1", ["kept"]);
+    b.answers.set("2", ["kept"]);
+    const totals = b.mover.start();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(totals.kept).toBe(2);
+    b.held.delete("1");
+    expect(totals.kept).toBe(1);
+  });
+
+  it("a Room opened again under the same id is new: it does not wait", async () => {
+    const b = box(["1"]);
+    b.answers.set("1", ["kept"]);
+    const totals = b.mover.start();
+    await vi.advanceTimersByTimeAsync(1_000);
+    b.held.delete("1");
+    await vi.advanceTimersByTimeAsync(T.rescanMs);
+    b.held.add("1");
+    await vi.advanceTimersByTimeAsync(T.rescanMs);
+    expect(totals).toEqual({ moved: 1, kept: 0, supported: true });
+  });
+
+  it("never holds up a Room that was not tried yet", async () => {
+    // Every answer hangs, so one try of a Room takes longer than the wait for the next.
+    const ids = Array.from({ length: 3 * T.concurrency }, (_, i) => String(i));
+    const b = box(ids);
+    b.laravel.repinRoom.mockImplementation(never);
+    b.mover.start();
+    await vi.advanceTimersByTimeAsync(3 * (2 * T.repinTimeoutMs + T.repinRetryDelayMs));
+    expect(new Set(b.laravel.repinRoom.mock.calls.map(([id]) => id)).size).toBe(ids.length);
+  });
+
+  it("counts a Room whose earlier pin-room hangs, and tries it again soon", async () => {
+    const b = box(["1"]);
+    let hanging = true;
+    b.on["pins"] = () => (hanging ? never() : Promise.resolve());
+    const totals = b.mover.start();
+    await vi.advanceTimersByTimeAsync(T.stepCapMs);
+    expect(totals.kept).toBe(1);
+    hanging = false;
+    await vi.advanceTimersByTimeAsync(T.stepCapMs + 2 * T.rescanMs);
+    expect(totals).toEqual({ moved: 1, kept: 0, supported: true });
   });
 });
 
@@ -407,5 +575,99 @@ describe("LiveRoomMover — cancelled in the middle", () => {
     await vi.advanceTimersByTimeAsync(1_000);
     expect(asksOf1()).toBe(2);
     expect(b.log.indexOf("pin 1")).toBeLessThan(b.log.lastIndexOf("repin 1"));
+  });
+});
+
+describe("LiveRoomMover — a moved Room nobody came back to", () => {
+  const CHECK_MS = 8_000;
+
+  it("is reported as ended once, 8 s after the claim release", async () => {
+    const b = box(["1"]);
+    b.mover.start();
+    await vi.advanceTimersByTimeAsync(CHECK_MS - 1);
+    expect(b.ended).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(b.ended).toEqual(["1"]);
+    await vi.advanceTimersByTimeAsync(LONG);
+    expect(b.ended).toEqual(["1"]);
+    expect([...b.muted]).toEqual(["1"]);
+  });
+
+  it("reads the owner last, when nobody is there", async () => {
+    const b = box(["1"]);
+    b.mover.start();
+    await vi.advanceTimersByTimeAsync(CHECK_MS);
+    expect(b.log.slice(-2)).toEqual(["count 1", "owner 1"]);
+  });
+
+  it("never holds the drain open", async () => {
+    const b = box(["1"]);
+    b.on["count"] = never;
+    b.mover.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(b.log).toContain("release 1");
+    expect(b.mover.busy).toBe(false);
+    await vi.advanceTimersByTimeAsync(CHECK_MS);
+    expect(b.log).toContain("count 1");
+    expect(b.mover.busy).toBe(false);
+  });
+
+  it("is still reported when the drain ended meanwhile", async () => {
+    const b = box(["1"]);
+    b.mover.start();
+    await vi.advanceTimersByTimeAsync(1_000);
+    b.mover.stop();
+    await vi.advanceTimersByTimeAsync(CHECK_MS);
+    expect(b.ended).toEqual(["1"]);
+  });
+
+  type World = ReturnType<typeof box>;
+  const boom = async () => {
+    throw new Error("boom");
+  };
+  it.each<[string, (b: World) => void]>([
+    ["another box owns it", (b) => (b.owner = "i-2")],
+    ["somebody is in it", (b) => (b.present = 1)],
+    ["the presence read fails", (b) => (b.on["count"] = boom)],
+    ["the presence read hangs", (b) => (b.on["count"] = never)],
+    ["the owner read fails", (b) => (b.on["owner"] = boom)],
+    ["the owner read hangs", (b) => (b.on["owner"] = never)],
+    ["the claim release failed", (b) => (b.failedReleases = Infinity)],
+  ])("is left alone when %s", async (_case, arrange) => {
+    const b = box(["1"]);
+    arrange(b);
+    b.mover.start();
+    await vi.advanceTimersByTimeAsync(LONG);
+    expect(b.log).toContain("release 1");
+    expect(b.ended).toEqual([]);
+  });
+
+  it("is left alone when it is a Livestream Room", async () => {
+    const b = box(["live-1"]);
+    b.mover.start();
+    await vi.advanceTimersByTimeAsync(LONG);
+    expect(b.log).toContain("release live-1");
+    expect(b.ended).toEqual([]);
+  });
+
+  it("is left alone when the drain was cancelled before the check", async () => {
+    const b = box(["1"]);
+    b.mover.start();
+    await vi.advanceTimersByTimeAsync(1_000);
+    b.mover.cancel();
+    await vi.advanceTimersByTimeAsync(LONG);
+    expect(b.ended).toEqual([]);
+  });
+
+  it("is left alone when the drain is cancelled during the last read", async () => {
+    const b = box(["1"]);
+    let answer!: () => void;
+    b.on["owner"] = () => new Promise<void>((resolve) => (answer = resolve));
+    b.mover.start();
+    await vi.advanceTimersByTimeAsync(CHECK_MS);
+    b.mover.cancel();
+    answer();
+    await vi.advanceTimersByTimeAsync(LONG);
+    expect(b.ended).toEqual([]);
   });
 });

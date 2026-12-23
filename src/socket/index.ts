@@ -154,6 +154,12 @@ export async function initializeSocket(
           .flatMap(({ socketId }) => io.sockets.sockets.get(socketId) ?? []),
       whenDisconnectsReach,
       whenBroadcastIdle: (roomId) => broadcastController.whenIdle(roomId),
+      // Not the presence tracker: it answers 0 when the fleet read fails.
+      countPresent: async (roomId) => (await io.in(roomId).fetchSockets()).length,
+      ownerOf: async (roomId) => {
+        if (!appContext.roomRegistry) throw new Error("No Room registry — the owner is unknown");
+        return appContext.roomRegistry.getOwner(roomId);
+      },
     }),
   );
 

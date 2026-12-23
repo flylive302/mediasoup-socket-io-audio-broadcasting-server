@@ -89,7 +89,7 @@ function createMockContext(state: Record<string, unknown> | null) {
       sockets: { sockets: new Map() },
     },
     roomManager: {
-      isMoved: () => false,
+      isMovingAway: () => false,
       getRoom: vi.fn().mockReturnValue(null),
       getOrCreateRoom: vi
         .fn()

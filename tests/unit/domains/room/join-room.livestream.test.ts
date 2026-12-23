@@ -117,7 +117,7 @@ function world(kind: "audio" | "livestream" | undefined, size: number) {
       sockets: { sockets: new Map() },
     },
     roomManager: {
-      isMoved: () => false,
+      isMovingAway: () => false,
       getRoom: vi.fn().mockReturnValue(null),
       getOrCreateRoom: vi.fn().mockResolvedValue(cluster),
       livestreamHostOf: vi.fn().mockReturnValue(String(HOST_ID)),

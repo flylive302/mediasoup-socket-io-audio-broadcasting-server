@@ -144,8 +144,9 @@ const start = async () => {
       // ⚠️ CROSS-LANGUAGE CONSTANT (aws-platform-build ticket 18). This value is
       // mirrored by `app_drain_ceiling_seconds` in
       // terraform/modules/autoscaling/variables.tf, which derives EVERY other drain
-      // timeout from it: the ASG terminate-hook heartbeat (ceiling + 30s = the same
-      // margin as the hard kill below), the on-instance drain script's poll ceiling,
+      // timeout from it: the ASG terminate-hook heartbeat (ceiling + 120s, see
+      // `drain_hook_margin_seconds`; the hard kill below keeps its own 30s margin),
+      // the on-instance drain script's poll ceiling,
       // and the timeout that script asks this process for. Change one without the
       // other and AWS starts closing the window before the app is done — the exact
       // drift ticket 18 exists to kill. terraform/tests/drain_window.tftest.hcl pins

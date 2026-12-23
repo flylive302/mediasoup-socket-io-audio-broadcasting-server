@@ -230,7 +230,7 @@ function world() {
     seatRepository: seats,
     roomManager: {
       state,
-      isMoved: () => false,
+      isMovingAway: () => false,
       isClaimReleased: () => false,
       getRoom: (id: string) => clusters.get(id),
       getOrCreateRoom: async (id: string) => {

@@ -72,8 +72,8 @@ async function getJoinBlockStatus(
 export class RoomHandoverError extends Error {}
 
 /** Serving a Room that is moving to another box would win its claim back. */
-function assertNotMoved(roomId: string, { roomManager }: AppContext): void {
-  if (roomManager.isMoved(roomId)) {
+function assertNotMovingAway(roomId: string, { roomManager }: AppContext): void {
+  if (roomManager.isMovingAway(roomId)) {
     throw new RoomHandoverError(`Room ${roomId} is moving to another instance`);
   }
 }
@@ -94,7 +94,7 @@ async function resolveClusterForJoin(
   context: AppContext,
 ): Promise<RoomMediaCluster> {
   const { roomManager, cascadeCoordinator, roomRegistry } = context;
-  assertNotMoved(roomId, context);
+  assertNotMovingAway(roomId, context);
   // selfId is INSTANCE_ID (identity, used for CAS ownership comparisons).
   const selfId = config.INSTANCE_ID;
 
@@ -153,9 +153,9 @@ async function resolveClusterForJoin(
   // identity for CAS comparisons. These were the same value historically; they
   // are intentionally distinct now.
   if (!cluster && roomRegistry) {
-    assertNotMoved(roomId, context);
+    assertNotMovingAway(roomId, context);
     const claim = await roomRegistry.claimOwnership(roomId, selfId);
-    assertNotMoved(roomId, context);
+    assertNotMovingAway(roomId, context);
 
     if (claim.won || claim.owner === selfId) {
       // We own the room (just claimed, or already owned but lost local cluster
@@ -170,7 +170,7 @@ async function resolveClusterForJoin(
       logger.info({ roomId, selfId }, "Origin claimed via Redis CAS");
       // assert the durable pin so Laravel's
       // fallback routing stops sending joiners to a non-owner sibling.
-      if (claim.won && !roomManager.isMoved(roomId)) {
+      if (claim.won && !roomManager.isMovingAway(roomId)) {
         context.laravelClient
           .assertRoomPin(roomId)
           .catch((err) =>
@@ -317,7 +317,7 @@ async function processJoin(
   }
 
   // No await from here to setClientRoom: the move closes the sockets it finds in the Room.
-  assertNotMoved(roomId, context);
+  assertNotMovingAway(roomId, context);
   setEnteredBy(socket, op);
   clientManager.setClientRoom(socket.id, roomId);
 

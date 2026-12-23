@@ -584,7 +584,7 @@ while true; do
     sleep $SETTLE_WAIT
 
 %{ if manage_instance_dns ~}
-    # --- Per-instance DNS cleanup (ticket 39) — best-effort, never blocks the steps below ---
+    # Per-instance DNS cleanup: best effort, never blocks the steps below.
     # AFTER the drain: a client only learns its Room's new address by reconnecting to this one.
     # Files written by the boot-time registration block above, only present
     # when that registration actually succeeded. Their absence (never

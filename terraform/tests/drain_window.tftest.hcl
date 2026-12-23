@@ -127,12 +127,10 @@ run "drain_window_values_cannot_diverge" {
   }
 }
 
-# -----------------------------------------------------------------------------
 # The ORDER of the terminate steps. Matched on the commands inside the drain
 # heredoc, never on prose, so a comment that names a step cannot satisfy it. The
 # DNS record in particular must outlive the drain: a client only learns its
 # Room's new address by reconnecting to the old one.
-# -----------------------------------------------------------------------------
 run "terminate_steps_run_in_order" {
   command = plan
 
@@ -236,10 +234,8 @@ run "drain_hook_margin_must_exceed_detection_lag_plus_a_tick" {
   ]
 }
 
-# -----------------------------------------------------------------------------
 # …and the steps after the drain. 95 is exactly their sum with the defaults
 # (10 + 5 + 10 + 2 x 5 + 60): a tie leaves nothing for the AWS calls, so it must fail.
-# -----------------------------------------------------------------------------
 run "drain_hook_margin_must_exceed_every_step_outside_the_drain" {
   command = plan
 

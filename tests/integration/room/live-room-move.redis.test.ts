@@ -1,9 +1,9 @@
-// Real Redis at MSAB_TEST_REDIS_URL, else REDIS_HOST/REDIS_PORT db 15; skipped LOUDLY when
-// none answers. Own ids per test, own keys deleted, never a flush.
+// Real Redis at MSAB_TEST_REDIS_URL, else REDIS_HOST/REDIS_PORT db 15. When none answers:
+// skipped LOUDLY, but FAILS when CI is set. Own ids per test, own keys deleted, never a flush.
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi, type TestContext } from "vitest";
 import { createAdapter } from "@socket.io/redis-adapter";
 import { Redis } from "ioredis";
 import { Server } from "socket.io";
@@ -52,9 +52,24 @@ vi.mock("@src/auth/middleware.js", () => ({
 const url =
   process.env.MSAB_TEST_REDIS_URL ??
   `redis://${process.env.REDIS_HOST ?? "127.0.0.1"}:${process.env.REDIS_PORT ?? "6379"}/15`;
+/** GitHub Actions sets CI=true; treat an explicit "false"/"0" as unset. */
+const inCI = Boolean(process.env.CI) && process.env.CI !== "false" && process.env.CI !== "0";
 const STATUS_WINDOW_MS = 100;
 
 let redis: Redis | null = null;
+
+/** Skip loudly locally; FAIL in CI. Call first in every test. */
+function requireRedis(skip: TestContext["skip"]): void {
+  if (redis) return;
+  if (inCI) {
+    throw new Error(
+      `live-room-move.redis.test.ts: no Redis answered at ${url} and CI is set. CI must provide ` +
+        `a Redis (services: redis:7-alpine + MSAB_TEST_REDIS_URL) — a skipped move test lets a ` +
+        `release that cuts every live Room ship.`,
+    );
+  }
+  skip();
+}
 
 beforeAll(async () => {
   const probe = new Redis(url, { lazyConnect: true, maxRetriesPerRequest: 1, connectTimeout: 1500 });
@@ -65,7 +80,7 @@ beforeAll(async () => {
   } catch {
     probe.disconnect();
     console.warn(
-      `\n⚠️  live-room-move.redis.test.ts SKIPPED — no Redis at ${url}. ` +
+      `\n⚠️  live-room-move.redis.test.ts ${inCI ? "FAILING (CI is set)" : "SKIPPED"} — no Redis at ${url}. ` +
         `Set MSAB_TEST_REDIS_URL to run it.\n`,
     );
   }
@@ -222,8 +237,8 @@ async function liveRoomOnBox1(target: "box 2" | "nowhere") {
 }
 
 describe("a drain moves a live Room (two real servers, real Redis, real clients)", () => {
-  it("the app follows, keeps its Seat, and the old box neither serves nor reports the Room", async (ctx) => {
-    if (!redis) return ctx.skip();
+  it("the app follows, keeps its Seat, and the old box neither serves nor reports the Room", async ({ skip }) => {
+    requireRedis(skip);
     const w = await liveRoomOnBox1("box 2");
     const { roomId, laravel, box1, box2, speaker, listener } = w;
     // Slower than every other step: the claim must still wait for the Seat.
@@ -235,6 +250,7 @@ describe("a drain moves a live Room (two real servers, real Redis, real clients)
     });
     const cut = Promise.all([disconnected(speaker), disconnected(listener)]);
     const back = Promise.all([reconnected(speaker), reconnected(listener)]);
+    const startedAt = Date.now();
 
     box1.drain.startDrain(box1.context.roomManager, { timeoutMs: 30_000 });
 
@@ -244,7 +260,7 @@ describe("a drain moves a live Room (two real servers, real Redis, real clients)
       userId: String(w.speakerId),
       disconnectedAt: expect.any(Number),
     });
-    expect(await redis.get(`user:${w.speakerId}:room`)).toBeNull();
+    expect(await redis!.get(`user:${w.speakerId}:room`)).toBeNull();
 
     // Without this event the app would never ask Laravel for the Room's new address.
     await back;
@@ -276,6 +292,8 @@ describe("a drain moves a live Room (two real servers, real Redis, real clients)
       roomsStillOpen: 0,
       liveMoves: { moved: 1, kept: 0, supported: true },
     });
+    // Past the check for a Room nobody came back to, about 8 s after the cut.
+    await new Promise((resolve) => setTimeout(resolve, startedAt + 10_000 - Date.now()));
     const repinAt = laravel.log.findIndex((c) => c.call === "instances/repin-rooms" && c.roomId);
     const later = laravel.log.slice(repinAt + 1).filter((c) => c.roomId === roomId);
     expect(laravel.log[repinAt]!.body).toEqual({ room_id: Number(roomId), limit: 1 });
@@ -285,8 +303,42 @@ describe("a drain moves a live Room (two real servers, real Redis, real clients)
     expect(laravel.pins.get(roomId)).toBe(box2.id);
   }, 30_000);
 
-  it("with no healthy target, nobody notices the drain", async (ctx) => {
-    if (!redis) return ctx.skip();
+  it("a Room nobody comes back to is reported as ended once, and its state stays", async ({ skip }) => {
+    requireRedis(skip);
+    const { roomId, laravel, box1, speaker, listener } = await liveRoomOnBox1("box 2");
+    for (const client of [speaker, listener]) client.once("disconnect", () => client.close());
+    const lateStatuses = () => {
+      const repinAt = laravel.log.findIndex((c) => c.call === "instances/repin-rooms" && c.roomId);
+      return laravel.log.slice(repinAt + 1).filter((c) => c.call === "status" && c.roomId === roomId);
+    };
+
+    box1.drain.startDrain(box1.context.roomManager, { timeoutMs: 30_000 });
+    await vi.waitFor(() => expect(box1.drain.isDrained()).toBe(true), { timeout: 8_000 });
+    expect(lateStatuses()).toEqual([]);
+
+    await vi.waitFor(() => expect(lateStatuses()).toHaveLength(1), { timeout: 8_000 });
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    expect(lateStatuses()).toEqual([
+      {
+        call: "status",
+        from: box1.id,
+        roomId,
+        body: {
+          is_live: false,
+          participant_count: 0,
+          ended_at: expect.any(String),
+          hosting_region: null,
+          hosting_ip: null,
+          hosting_port: null,
+        },
+      },
+    ]);
+    expect(await seatOf(roomId, 3)).not.toBeNull();
+    expect(await redis!.exists(`room:state:${roomId}`)).toBe(1);
+  }, 30_000);
+
+  it("with no healthy target, nobody notices the drain", async ({ skip }) => {
+    requireRedis(skip);
     const { roomId, laravel, box1, speaker, listener } = await liveRoomOnBox1("nowhere");
     let cuts = 0;
     for (const client of [speaker, listener]) client.on("disconnect", () => cuts++);
@@ -303,8 +355,8 @@ describe("a drain moves a live Room (two real servers, real Redis, real clients)
     expect(await join(listener, roomId)).toMatchObject({ success: true });
   }, 20_000);
 
-  it("after an undrain the box can own a Room again that it had moved away", async (ctx) => {
-    if (!redis) return ctx.skip();
+  it("after an undrain the box can own a Room again that it had moved away", async ({ skip }) => {
+    requireRedis(skip);
     const { roomId, box1, speaker, listener } = await liveRoomOnBox1("box 2");
     const back = Promise.all([reconnected(speaker), reconnected(listener)]);
     box1.drain.startDrain(box1.context.roomManager, { timeoutMs: 30_000 });
@@ -324,8 +376,8 @@ describe("a drain moves a live Room (two real servers, real Redis, real clients)
 });
 
 describe("why the move does not use socket.disconnect() (real client)", () => {
-  it("the client then never fires `reconnect`, even when the app connects again", async (ctx) => {
-    if (!redis) return ctx.skip();
+  it("the client then never fires `reconnect`, even when the app connects again", async ({ skip }) => {
+    requireRedis(skip);
     const run = randomUUID();
     const { speakerId: userId } = freshIds();
     fakeLaravel(null);

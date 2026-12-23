@@ -339,12 +339,8 @@ variable "drain_hook_margin_seconds" {
   type        = number
   default     = 120
 
-  # The margin must cover everything that happens INSIDE the hook window but OUTSIDE the app's
-  # drain: the lifecycle-state detection lag (up to one lifecycle_poll_interval_seconds — the
-  # hook's clock starts when AWS transitions the instance, not when the script notices), one
-  # drain poll tick, and the steps after the drain (settle, two DNS API calls, container stop).
-  # A margin at or below that sum lets complete-lifecycle-action lose to hook expiry, and AWS
-  # then cuts the container stop short; the script never sends a heartbeat to extend the window.
+  # The hook's clock starts when AWS transitions the instance, not when the script notices, and
+  # the script never sends a heartbeat to extend it.
   validation {
     condition     = var.drain_hook_margin_seconds > var.lifecycle_poll_interval_seconds + var.drain_poll_interval_seconds + var.drain_settle_seconds + 2 * var.dns_api_timeout_seconds + var.container_stop_timeout_seconds
     error_message = "drain_hook_margin_seconds must EXCEED lifecycle_poll_interval_seconds + drain_poll_interval_seconds + drain_settle_seconds + 2 x dns_api_timeout_seconds + container_stop_timeout_seconds — otherwise AWS can close the terminate hook before the container has stopped."
