@@ -94,6 +94,7 @@ const FLEET_ALARM_METRICS = [
   "HlsUploaderFailuresTotal",
   "SocketEventBudgetExceededTotal",
   "MediaRoomGateRejectionsTotal",
+  "MediaSeatGateRejectionsTotal",
   "AuthInvalidTokenTypeTotal",
   "SeatRoomGateRejectionsTotal",
 ];
@@ -113,6 +114,7 @@ const resetRegistry = () => {
   metrics.hlsUploaderFailures.reset();
   metrics.socketEventBudgetExceeded.reset();
   metrics.mediaRoomGateRejections.reset();
+  metrics.mediaSeatGateRejections.reset();
   metrics.seatRoomGateRejections.reset();
   metrics.authAttempts.reset();
 };
@@ -332,6 +334,7 @@ describe("CloudWatch metrics publisher", () => {
     metrics.socketEventBudgetExceeded.inc(4);
     metrics.mediaRoomGateRejections.inc({ event: "transport:create" }, 2);
     metrics.mediaRoomGateRejections.inc({ event: "producer:create" }, 5);
+    metrics.mediaSeatGateRejections.inc(9);
     metrics.seatRoomGateRejections.inc({ event: "seat:take" }, 3);
     metrics.seatRoomGateRejections.inc({ event: "seat:leave" }, 8);
     // Only invalid_token_type counts; other results must be ignored.
@@ -344,6 +347,7 @@ describe("CloudWatch metrics publisher", () => {
     const expected: Record<string, number> = {
       SocketEventBudgetExceededTotal: 4,
       MediaRoomGateRejectionsTotal: 7,
+      MediaSeatGateRejectionsTotal: 9,
       SeatRoomGateRejectionsTotal: 11,
       AuthInvalidTokenTypeTotal: 6,
     };
@@ -377,6 +381,7 @@ describe("CloudWatch metrics publisher", () => {
       "HlsUploaderFailuresTotal",
       "SocketEventBudgetExceededTotal",
       "MediaRoomGateRejectionsTotal",
+      "MediaSeatGateRejectionsTotal",
       "AuthInvalidTokenTypeTotal",
       "SeatRoomGateRejectionsTotal",
     ]) {

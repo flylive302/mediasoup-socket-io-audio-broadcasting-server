@@ -51,6 +51,7 @@ async function liveRoom(kind: RoomKind) {
   world = createWorld();
   const cluster = await world.buildCluster(ROOM, kind);
   world.setHost(ROOM, HOST_ID);
+  Object.assign(world.seatRepository, { readSeatHeld: async () => "held" });
   const host = world.addSocket({ userId: HOST_ID, rooms: [ROOM] });
   const viewer = world.addSocket({ userId: VIEWER_ID, rooms: [ROOM] });
   const sendId = await createTransport(host, "producer");

@@ -284,7 +284,8 @@ export const RECLAIM_SEAT_SCRIPT = `
 // seat:cleared + room:userLeft per slot. Runs ONLY on the CAS origin (see the
 // ownership heartbeat), so exactly one instance sweeps → no duplicate clears.
 // Update-in-place on an existing key: a swept-empty seats hash that closeRoom
-// later deletes can never be resurrected here (this only ever HDELs fields).
+// later deletes can never be resurrected here (this only ever HDELs fields
+// and renews the TTL; EXPIRE on a missing key is a no-op).
 export const SWEEP_EXPIRED_SEATS_SCRIPT = `
   local seatsKey = KEYS[1]
   local userSeatPrefix = ARGV[1]
@@ -302,6 +303,8 @@ export const SWEEP_EXPIRED_SEATS_SCRIPT = `
       table.insert(cleared, { tonumber(idx), tonumber(data.userId) })
     end
   end
+  -- Speakers can sit for over 24 h with no Seat change, and the mic gate reads this hash.
+  redis.call('EXPIRE', seatsKey, ${SEAT_KEY_TTL_SECONDS})
   return cjson.encode(cleared)
 `;
 

@@ -7,6 +7,7 @@ import type {
   SeatData,
   SeatAssignment,
   SeatActionResult,
+  SeatHeld,
 } from "./seat.types.js";
 import type { PendingInvite } from "./seat.types.js";
 import { Errors } from "@src/shared/errors.js";
@@ -272,9 +273,10 @@ export class SeatRepository {
   }
 
   /**
-   * Clear every seat whose reconnect grace has expired. Returns {seatIndex,userId}
-   * pairs so the caller can broadcast seat:cleared + room:userLeft per slot. Call
-   * from the CAS origin only (ownership heartbeat) so exactly one instance sweeps.
+   * Clear every seat whose reconnect grace has expired and renew the Seats hash's
+   * TTL. Returns {seatIndex,userId} pairs so the caller can broadcast seat:cleared +
+   * room:userLeft per slot. Call from the CAS origin only (ownership heartbeat) so
+   * exactly one instance sweeps.
    */
   async sweepExpiredReservations(
     roomId: string,
@@ -412,6 +414,24 @@ export class SeatRepository {
     }
   }
 
+  /**
+   * Whether the user holds any Seat; a Seat in its reconnect grace counts.
+   * Reads the hash, not the reverse index: the heartbeat sweep renews the hash,
+   * while a long-seated user's index expires under them.
+   */
+  async readSeatHeld(roomId: string, userId: string): Promise<SeatHeld> {
+    try {
+      const entries = Object.values(await this.redis.hgetall(SEATS_KEY(roomId)));
+      const occupants = entries.map(parseOccupant);
+      if (occupants.includes(userId)) return "held";
+      return occupants.includes(null) ? "unknown" : "none";
+    } catch (err) {
+      recordRedisDegradation("seat", "read");
+      logger.error({ err, roomId, userId }, "Failed to read whether the user holds a seat");
+      return "unknown";
+    }
+  }
+
   async createInvite(
     roomId: string,
     seatIndex: number,
@@ -497,5 +517,15 @@ export class SeatRepository {
       default:
         return Errors.INTERNAL_ERROR;
     }
+  }
+}
+
+// null = unreadable entry.
+function parseOccupant(raw: string): string | null {
+  try {
+    const { userId } = JSON.parse(raw) as { userId?: string | number | null };
+    return userId == null ? null : String(userId);
+  } catch {
+    return null;
   }
 }

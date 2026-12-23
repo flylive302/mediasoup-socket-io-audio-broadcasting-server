@@ -31,6 +31,8 @@ export interface PendingInvite {
   createdAt: number;
 }
 
+export type SeatHeld = "held" | "none" | "unknown";
+
 export type SeatActionResult =
   | {
       success: true;

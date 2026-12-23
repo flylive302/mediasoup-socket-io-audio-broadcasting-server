@@ -446,6 +446,14 @@ export const metrics = {
     registers: [metricsRegistry],
   }),
 
+  // Our own app produces a mic only after its Seat ack, so a sustained rate means
+  // a changed client, or a gate that is silencing real speakers.
+  mediaSeatGateRejections: new Counter({
+    name: "flylive_media_seat_gate_rejections_total",
+    help: "Mic produces rejected because the user holds no Seat in the Audio Room",
+    registers: [metricsRegistry],
+  }),
+
   // Unlike the media gate the floor is NOT zero: a seat tap in the reconnect
   // window (socket back, room:join ack not yet landed) is refused by design and
   // costs no seat. Watch for a sustained rise per event, not any non-zero value.

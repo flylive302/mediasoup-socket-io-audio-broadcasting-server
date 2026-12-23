@@ -260,7 +260,8 @@ export class RoomManager {
             // grace has expired (a disconnected speaker who never came back).
             // Owned-room gated so exactly one instance sweeps → no duplicate
             // seat:cleared. Fire-and-forget; a swept-empty room that closeRoom
-            // deletes can't be resurrected (the Lua only HDELs existing fields).
+            // deletes can't be resurrected (the Lua only HDELs existing fields and
+            // renews the TTL).
             if (owns) {
               void this.sweepExpiredSeatReservations(roomId).catch((err) =>
                 reactError(err, { roomId }, "Seat reservation sweep failed"),

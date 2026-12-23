@@ -9,6 +9,7 @@ vi.mock("@src/infrastructure/metrics.js", () => ({
     eventsTotal: { inc: vi.fn() },
     eventLatency: { observe: vi.fn() },
     mediaRoomGateRejections: { inc: vi.fn() },
+    mediaSeatGateRejections: { inc: vi.fn() },
   },
 }));
 vi.mock("@src/shared/room-emit.js", () => ({ emitToRoom: vi.fn() }));
@@ -20,6 +21,7 @@ import { logger } from "@src/infrastructure/logger.js";
 import { metrics } from "@src/infrastructure/metrics.js";
 import { Errors } from "@src/shared/errors.js";
 import { __resetDedupe } from "@src/infrastructure/sentry/dedupe.js";
+import { SeatRepository } from "@src/domains/seat/seat.repository.js";
 
 // ─── Helpers ────────────────────────────────────────────────────────
 
@@ -49,6 +51,8 @@ function createMockSocket(userId = 42, joinedRooms: string[] = ["room-1"]) {
     local: { to: vi.fn().mockReturnValue({ emit: vi.fn() }) },
   } as unknown as import("socket.io").Socket;
 }
+
+const seatedRepository = { readSeatHeld: async () => "held" as const };
 
 // ─── Tests ──────────────────────────────────────────────────────────
 
@@ -217,6 +221,7 @@ describe("audio:produce — source registry", () => {
       registerProducer: vi.fn().mockResolvedValue(undefined),
     };
     return {
+      seatRepository: seatedRepository,
       roomManager: { getRoom: vi.fn().mockReturnValue(cluster) },
       clientManager: { getClient: vi.fn().mockReturnValue(client) },
       broadcastController: { onSpeakerChange: vi.fn(), isBroadcasting: () => false },
@@ -291,6 +296,7 @@ describe("audio:produce — displaced producer cleanup", () => {
       getProducer: vi.fn((id: string) => producers.get(id)),
     };
     return {
+      seatRepository: seatedRepository,
       roomManager: { getRoom: vi.fn().mockReturnValue(cluster) },
       clientManager: { getClient: vi.fn().mockReturnValue(client) },
       broadcastController: { onSpeakerChange: vi.fn(), isBroadcasting: () => false },
@@ -606,6 +612,7 @@ describe("media handlers — room membership gate", () => {
     const socket = createMockSocket(42, [ROOM]);
     const client = { producers: new Map<string, string>(), isSpeaker: false, userId: 42 };
     const context = {
+      seatRepository: seatedRepository,
       roomManager: {
         getRoom: vi.fn().mockReturnValue({
           getTransport: vi.fn().mockReturnValue({
@@ -651,5 +658,147 @@ describe("media handlers — room membership gate", () => {
     });
 
     expect(ack?.success).toBe(true);
+  });
+});
+
+describe("audio:produce — a mic needs a Seat", () => {
+  const ROOM = "room-1";
+  const USER_ID = 42;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    __resetDedupe();
+  });
+
+  /** The real repository over a fake Redis, so the Seats hash itself decides. */
+  function setup(seats: Record<string, string> | Error) {
+    const redis = {
+      defineCommand: vi.fn(),
+      hgetall: vi.fn(async () => {
+        if (seats instanceof Error) throw seats;
+        return seats;
+      }),
+      get: vi.fn(async () => null),
+    };
+    const transport = {
+      closed: false,
+      produce: vi.fn().mockResolvedValue(createMockProducer("prod-1")),
+    };
+    const cluster = {
+      kind: "audio",
+      getTransport: vi.fn().mockReturnValue(transport),
+      audioObserver: null,
+      registerProducer: vi.fn().mockResolvedValue(undefined),
+    };
+    const client = { producers: new Map<string, string>(), isSpeaker: false, userId: USER_ID };
+    const context = {
+      seatRepository: new SeatRepository(redis as never),
+      roomManager: { getRoom: vi.fn().mockReturnValue(cluster) },
+      clientManager: { getClient: vi.fn().mockReturnValue(client) },
+      broadcastController: { onSpeakerChange: vi.fn(), isBroadcasting: () => false },
+      cascadeCoordinator: null,
+      cascadeRelay: null,
+    };
+
+    let handler: CapturedHandler | undefined;
+    const socket = {
+      ...createMockSocket(USER_ID, [ROOM]),
+      on: vi.fn((event: string, fn: CapturedHandler) => {
+        if (event === "audio:produce") handler = fn;
+      }),
+    } as unknown as import("socket.io").Socket;
+    mediaHandler(socket, context as never);
+
+    const produce = async (source?: "mic" | "music") => {
+      let ack: Ack | undefined;
+      await handler!(
+        {
+          roomId: ROOM,
+          transportId: "123e4567-e89b-12d3-a456-426614174001",
+          kind: "audio",
+          rtpParameters: { codecs: [] },
+          ...(source && { source }),
+        },
+        (r) => {
+          ack = r;
+        },
+      );
+      return ack;
+    };
+    return { produce, transport, cluster, client, context, redis };
+  }
+
+  const newProducerEmits = () =>
+    vi.mocked(emitToRoom).mock.calls.filter((c) => c[2] === "audio:newProducer");
+
+  it("refuses a mic from a user with no Seat: nothing produced, nothing announced", async () => {
+    const { produce, transport, client } = setup({
+      "0": JSON.stringify({ userId: "7", muted: false }),
+    });
+
+    expect(await produce("mic")).toEqual({ success: false, error: "You are not seated" });
+    expect(transport.produce).not.toHaveBeenCalled();
+    expect(client.producers.size).toBe(0);
+    expect(newProducerEmits()).toHaveLength(0);
+  });
+
+  const mine = (extra: object = {}) => JSON.stringify({ userId: "42", muted: false, ...extra });
+
+  it.each<[string, Record<string, string> | Error]>([
+    ["a seated user whose reverse index is gone", { "3": mine() }],
+    ["a user whose Seat is held in the reconnect grace", { "3": mine({ disconnectedAt: 1 }) }],
+    ["a user in a Room with an unreadable Seat entry", { "3": "{not json" }],
+    ["a user whose Seats could not be read", new Error("READONLY")],
+  ])("lets %s produce a mic", async (_name, seats) => {
+    const { produce, client } = setup(seats);
+
+    expect(await produce("mic")).toEqual({ success: true, data: { id: "prod-1" } });
+    expect(client.producers.get("mic")).toBe("prod-1");
+    expect(newProducerEmits()).toHaveLength(1);
+  });
+
+  it("logs a mic allowed because the Seats could not be read", async () => {
+    await setup(new Error("READONLY")).produce("mic");
+
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.objectContaining({ roomId: ROOM, userId: USER_ID }),
+      expect.stringContaining("could not be read"),
+    );
+  });
+
+  it("treats an older client's produce without a source as a mic", async () => {
+    expect(await setup({}).produce()).toEqual({ success: false, error: Errors.NOT_SEATED });
+  });
+
+  it("lets music play without a Seat and without a Seat read", async () => {
+    const { produce, redis } = setup({});
+
+    expect((await produce("music"))?.success).toBe(true);
+    expect(redis.hgetall).not.toHaveBeenCalled();
+  });
+
+  it("lets an edge Room's speaker produce without a Seat read", async () => {
+    const { produce, redis, context } = setup({});
+    Object.assign(context, {
+      cascadeCoordinator: {
+        isEdgeRoom: () => true,
+        setupReversePipe: vi.fn().mockResolvedValue(true),
+      },
+    });
+
+    expect((await produce("mic"))?.success).toBe(true);
+    expect(redis.hgetall).not.toHaveBeenCalled();
+  });
+
+  it("answers TRANSPORT_NOT_FOUND when the transport closed while the Seat was read", async () => {
+    const { produce, transport, redis } = setup({});
+    redis.hgetall.mockImplementationOnce(async () => {
+      transport.closed = true;
+      return { "3": JSON.stringify({ userId: "42", muted: false }) };
+    });
+
+    expect(await produce("mic")).toEqual({ success: false, error: Errors.TRANSPORT_NOT_FOUND });
+    expect(transport.produce).not.toHaveBeenCalled();
+    expect(newProducerEmits()).toHaveLength(0);
   });
 });

@@ -119,9 +119,10 @@ describe("audio:produce in a Livestream Room", () => {
   });
 });
 
-describe("audio:produce in an Audio Room — unchanged", () => {
-  it("lets a non-owner off Seat 0 produce with no owner or seat read", async () => {
+describe("audio:produce in an Audio Room", () => {
+  it("lets a seated non-owner off Seat 0 produce with no owner or Host-seat read", async () => {
     const { w, viewer } = await setup("audio");
+    Object.assign(w.seatRepository, { readSeatHeld: async () => "held" });
     const transportId = await createProducerTransport(viewer, AUDIO_ROOM);
 
     const ack = await produceAudio(viewer, AUDIO_ROOM, transportId);

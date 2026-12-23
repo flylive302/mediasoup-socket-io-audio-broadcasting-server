@@ -268,13 +268,16 @@ async function publishMetrics(
 
     // Security/abuse counters, cumulative. Budget and media-gate are summed
     // across labels; auth counts only the non-string-token result (the other
-    // results include normal failures); the seat gate is publish-only.
+    // results include normal failures); both seat gates are publish-only.
     const sumAll = (values: { value: number }[]) => values.reduce((sum, v) => sum + v.value, 0);
     const socketEventBudgetExceededTotal = sumAll(
       (await metrics.socketEventBudgetExceeded.get()).values,
     );
     const mediaRoomGateRejectionsTotal = sumAll(
       (await metrics.mediaRoomGateRejections.get()).values,
+    );
+    const mediaSeatGateRejectionsTotal = sumAll(
+      (await metrics.mediaSeatGateRejections.get()).values,
     );
     const seatRoomGateRejectionsTotal = sumAll((await metrics.seatRoomGateRejections.get()).values);
     const authInvalidTokenTypeTotal = sumAll(
@@ -337,6 +340,13 @@ async function publishMetrics(
             now,
             dimensions,
           ),
+          ...pair(
+            "MediaSeatGateRejectionsTotal",
+            mediaSeatGateRejectionsTotal,
+            "Count",
+            now,
+            dimensions,
+          ),
           ...pair("AuthInvalidTokenTypeTotal", authInvalidTokenTypeTotal, "Count", now, dimensions),
           ...pair(
             "SeatRoomGateRejectionsTotal",
@@ -371,6 +381,7 @@ async function publishMetrics(
         hlsUploaderFailuresTotal,
         socketEventBudgetExceededTotal,
         mediaRoomGateRejectionsTotal,
+        mediaSeatGateRejectionsTotal,
         authInvalidTokenTypeTotal,
         seatRoomGateRejectionsTotal,
       },

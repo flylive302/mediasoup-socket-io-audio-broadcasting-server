@@ -16,6 +16,7 @@ vi.mock("@src/infrastructure/metrics.js", () => ({
 
 import { SeatRepository } from "@src/domains/seat/seat.repository.js";
 import { metrics } from "@src/infrastructure/metrics.js";
+import { logger } from "@src/infrastructure/logger.js";
 
 // ─── Mock Redis ─────────────────────────────────────────────────────
 
@@ -434,6 +435,79 @@ describe("SeatRepository", () => {
 
       expect(result).toBeNull();
     });
+  });
+});
+
+describe("SeatRepository — readSeatHeld", () => {
+  let redis: ReturnType<typeof createMockRedis>;
+  let repo: SeatRepository;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    redis = createMockRedis();
+    repo = new SeatRepository(redis);
+  });
+
+  const entry = (userId: unknown, extra: object = {}) =>
+    JSON.stringify({ userId, muted: false, ...extra });
+
+  it("answers held from the Seats hash when the reverse index is gone", async () => {
+    redis.hgetall.mockResolvedValue({ "0": entry("7"), "3": entry("42") });
+    redis.get.mockResolvedValue(null);
+
+    await expect(repo.readSeatHeld("room-1", "42")).resolves.toBe("held");
+    expect(redis.hgetall).toHaveBeenCalledWith("room:room-1:seats");
+  });
+
+  it("matches a numeric user id in the hash", async () => {
+    redis.hgetall.mockResolvedValue({ "3": entry(42) });
+
+    await expect(repo.readSeatHeld("room-1", "42")).resolves.toBe("held");
+  });
+
+  it("counts a Seat inside the reconnect grace as held", async () => {
+    redis.hgetall.mockResolvedValue({ "3": entry("42", { disconnectedAt: 1 }) });
+
+    await expect(repo.readSeatHeld("room-1", "42")).resolves.toBe("held");
+  });
+
+  it.each([
+    ["an empty Room", {}],
+    ["only other users seated", { "0": JSON.stringify({ userId: "420", muted: false }) }],
+  ])("answers none for %s, recording no degradation", async (_name, seats) => {
+    redis.hgetall.mockResolvedValue(seats);
+
+    await expect(repo.readSeatHeld("room-1", "42")).resolves.toBe("none");
+    expect(metrics.redisDegradations.inc).not.toHaveBeenCalled();
+  });
+
+  it.each(["{not json", "null", "5", "{}"])(
+    "answers unknown when an unreadable entry (%s) could be the user's",
+    async (raw) => {
+      redis.hgetall.mockResolvedValue({ "0": entry("7"), "3": raw });
+
+      await expect(repo.readSeatHeld("room-1", "42")).resolves.toBe("unknown");
+    },
+  );
+
+  it("skips an unreadable entry when another entry is the user's", async () => {
+    redis.hgetall.mockResolvedValue({ "0": "{not json", "3": entry("42") });
+
+    await expect(repo.readSeatHeld("room-1", "42")).resolves.toBe("held");
+  });
+
+  it("answers unknown on a Redis error, recorded and logged", async () => {
+    redis.hgetall.mockRejectedValue(new Error("READONLY"));
+
+    await expect(repo.readSeatHeld("room-1", "42")).resolves.toBe("unknown");
+    expect(metrics.redisDegradations.inc).toHaveBeenCalledWith({
+      subsystem: "seat",
+      operation: "read",
+    });
+    expect(logger.error).toHaveBeenCalledWith(
+      expect.objectContaining({ roomId: "room-1", userId: "42" }),
+      "Failed to read whether the user holds a seat",
+    );
   });
 });
 

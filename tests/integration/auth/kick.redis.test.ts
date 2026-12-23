@@ -408,3 +408,34 @@ describe("kicks reach a socket held by ANOTHER server (real Redis adapter)", () 
     expect(seats[0]).toMatchObject({ index: 0, userId: String(s.userId), reserved: true });
   });
 });
+
+describe("the expired-reservation sweep keeps an occupied Room's Seats alive (real Lua)", () => {
+  const GRACE_MS = 120_000;
+
+  it("renews the Seats hash to 24 h when it clears nothing", async ({ skip }) => {
+    requireRedis(skip);
+    const roomId = `sweep-test-${randomUUID()}`;
+    try {
+      await seatsA.takeSeat(roomId, "42", 0, SEAT_COUNT);
+      await redisA.expire(`room:${roomId}:seats`, 60);
+
+      expect(await seatsA.sweepExpiredReservations(roomId, Date.now(), GRACE_MS)).toEqual([]);
+
+      const ttl = await redisA.ttl(`room:${roomId}:seats`);
+      expect(ttl).toBeGreaterThan(86_400 - 5);
+      expect(ttl).toBeLessThanOrEqual(86_400);
+      expect(await seatsA.getSeatOccupant(roomId, 0)).toBe("42");
+    } finally {
+      await deleteByPattern(redisA, `room:${roomId}:*`);
+    }
+  });
+
+  it("does not create a Seats hash for a closed Room", async ({ skip }) => {
+    requireRedis(skip);
+    const roomId = `sweep-test-${randomUUID()}`;
+
+    expect(await seatsA.sweepExpiredReservations(roomId, Date.now(), GRACE_MS)).toEqual([]);
+
+    expect(await redisA.exists(`room:${roomId}:seats`)).toBe(0);
+  });
+});
