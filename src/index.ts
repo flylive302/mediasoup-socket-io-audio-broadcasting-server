@@ -8,6 +8,7 @@ import { startQualitySampler, stopQualitySampler } from "./domains/media/quality
 import { startRtpStatisticsSweeper, stopRtpStatisticsSweeper } from "./domains/media/quality/rtpStatisticsSweeper.js";
 import { startDrain, isDraining, type DrainReport } from "./infrastructure/drain.js";
 import { createCrashShutdown } from "./infrastructure/crash-shutdown.js";
+import { releaseRoomClaims } from "./infrastructure/release-room-claims.js";
 import { startInstanceHeartbeat } from "./infrastructure/instance-heartbeat.js";
 import { createRejectionBreaker } from "./infrastructure/rejection-breaker.js";
 import { waitForActiveDisconnects } from "./socket/index.js";
@@ -81,7 +82,7 @@ const start = async () => {
     // reads getGiftFlags()/the typed getters yet.
     startGiftFlags(durableRedisClient, logger);
 
-    const { server, io, subClient, queueConsumer, roomManager, workerManager, giftHandler, autoCloseJob, revocationPoller, statusCoalescer, presenceService, laravelClient } =
+    const { server, io, subClient, queueConsumer, roomManager, workerManager, giftHandler, autoCloseJob, revocationPoller, statusCoalescer, presenceService, laravelClient, broadcastController } =
       await bootstrapServer();
 
     // boot fetch + TTL refresh for the room
@@ -208,6 +209,14 @@ const start = async () => {
         // stop the status coalescer AFTER the heartbeat so no new
         // entries can be buffered, then flush whatever is pending to Laravel.
         await statusCoalescer.stop();
+
+        // After the last status flush: once another box can own the Room, a status from
+        // this one would overwrite the new owner's.
+        await releaseRoomClaims({
+          logger,
+          whenBroadcastsIdle: () => broadcastController.whenIdle(),
+          releaseOwnership: () => roomManager.releaseOwnership(),
+        });
 
         if (giftHandler) {
           await giftHandler.stop();

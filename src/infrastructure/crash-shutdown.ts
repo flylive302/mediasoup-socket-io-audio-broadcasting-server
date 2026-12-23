@@ -113,8 +113,8 @@ export function createCrashShutdown(deps: CrashShutdownDeps): (reason: string) =
 
 type CapResult = { ok: true } | { ok: false; cause: "timeout" | unknown };
 
-/** Bound a promise to the crash cap; the loser is abandoned, never awaited again. */
-async function raceCap(p: Promise<void>, capMs: number): Promise<CapResult> {
+/** Bound a promise to `capMs`; the loser is abandoned, never awaited again. */
+export async function raceCap(p: Promise<void>, capMs: number): Promise<CapResult> {
   let timer: NodeJS.Timeout | undefined;
   try {
     const winner = await Promise.race([
@@ -130,7 +130,7 @@ async function raceCap(p: Promise<void>, capMs: number): Promise<CapResult> {
     return { ok: false, cause: err };
   } finally {
     if (timer) clearTimeout(timer);
-    // Abandoned loser must not become a fresh unhandledRejection mid-crash.
+    // Abandoned loser must not become a fresh unhandledRejection mid-shutdown.
     p.catch(() => {});
   }
 }

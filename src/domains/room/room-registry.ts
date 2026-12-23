@@ -61,6 +61,13 @@ export interface ClaimResult {
   owner: string;
 }
 
+export interface ReleaseResult {
+  rooms: number;
+  released: number;
+  /** Commands Redis refused; claims that name another box count in neither. */
+  failed: number;
+}
+
 export class RoomRegistry {
   /** roomId → cached owner read (see OWNER_CACHE_MS). */
   private readonly ownerCache = new Map<
@@ -193,6 +200,48 @@ export class RoomRegistry {
       return "reclaimed";
     }
     return result === 1 ? "held" : "lost";
+  }
+
+  /**
+   * Give up this box's claims so another box can win them before the TTL ends.
+   * One key per eval: a multi-key script would break on a clustered Redis.
+   */
+  async releaseOwnership(
+    roomIds: string[],
+    instanceId: string,
+  ): Promise<ReleaseResult> {
+    if (roomIds.length === 0) return { rooms: 0, released: 0, failed: 0 };
+
+    const pipeline = this.redis.pipeline();
+    for (const roomId of roomIds) {
+      pipeline.eval(
+        `
+        if redis.call('GET', KEYS[1]) == ARGV[1] then
+          return redis.call('DEL', KEYS[1])
+        end
+        return 0
+        `,
+        1,
+        `${KEY_PREFIX}${roomId}:owner`,
+        instanceId,
+      );
+    }
+    // exec() resolves even when commands fail: each reply carries its own error.
+    const replies = (await pipeline.exec()) ?? [];
+    for (const roomId of roomIds) this.ownerCache.delete(roomId);
+
+    const errors = replies.flatMap(([err]) => (err ? [err] : []));
+    if (errors.length > 0) {
+      this.logger.warn(
+        { err: errors[0], instanceId, failed: errors.length },
+        "RoomRegistry: some ownership claims could not be released",
+      );
+    }
+    return {
+      rooms: roomIds.length,
+      released: replies.filter(([, deleted]) => deleted === 1).length,
+      failed: errors.length,
+    };
   }
 
   /**

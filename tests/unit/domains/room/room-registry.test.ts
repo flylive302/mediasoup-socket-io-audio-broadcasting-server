@@ -187,6 +187,62 @@ describe("RoomRegistry", () => {
     });
   });
 
+  describe("releaseOwnership", () => {
+    /** Queued evals run the compare-and-delete on the mock store; `refuse` answers like a Redis error. */
+    function withPipeline(refuse: string[] = []) {
+      const pipeline = vi.fn(() => {
+        const queued: Array<[key: string, instanceId: string]> = [];
+        return {
+          eval: (_script: string, _numKeys: number, key: string, instanceId: string) => {
+            queued.push([key, instanceId]);
+          },
+          exec: async () =>
+            queued.map(([key, instanceId]) => {
+              if (refuse.includes(key)) return [new Error("READONLY"), undefined];
+              if (redis._store.get(key) !== instanceId) return [null, 0];
+              redis._store.delete(key);
+              return [null, 1];
+            }),
+        };
+      });
+      return Object.assign(redis, { pipeline });
+    }
+
+    it("counts a claim Redis refused as failed, not as released", async () => {
+      withPipeline(["cascade:room:room-2:owner"]);
+      redis._store.set("cascade:room:room-1:owner", "i-self");
+      redis._store.set("cascade:room:room-2:owner", "i-self");
+      redis._store.set("cascade:room:room-3:owner", "i-other");
+
+      expect(await registry.releaseOwnership(["room-1", "room-2", "room-3"], "i-self")).toEqual({
+        rooms: 3,
+        released: 1,
+        failed: 1,
+      });
+      expect(mockLogger.warn).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ err: expect.objectContaining({ message: "READONLY" }) }),
+        expect.any(String),
+      );
+    });
+
+    it("drops the cached ownership read, so this box stops acting as owner", async () => {
+      withPipeline();
+      redis._store.set("cascade:room:room-1:owner", "i-self");
+      expect(await registry.isOwner("room-1", "i-self")).toBe(true);
+
+      await registry.releaseOwnership(["room-1"], "i-self");
+
+      expect(await registry.isOwner("room-1", "i-self")).toBe(false);
+    });
+
+    it("sends nothing to Redis when there is no Room", async () => {
+      const { pipeline } = withPipeline();
+
+      expect(await registry.releaseOwnership([], "i-self")).toEqual({ rooms: 0, released: 0, failed: 0 });
+      expect(pipeline).not.toHaveBeenCalled();
+    });
+  });
+
   describe("cleanup", () => {
     it("removes origin + owner keys for a room", async () => {
       await registry.registerOrigin("room-1", originInfo);

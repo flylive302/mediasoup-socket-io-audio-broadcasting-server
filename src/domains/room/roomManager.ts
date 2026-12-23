@@ -22,7 +22,7 @@ import { fetchRoomFacts } from "@src/integrations/laravel/room-facts.js";
 import { config } from "@src/config/index.js";
 import type { CascadeCoordinator } from "@src/domains/cascade/cascade-coordinator.js";
 import type { CascadeRelay } from "@src/domains/cascade/cascade-relay.js";
-import type { RoomRegistry } from "./room-registry.js";
+import type { ReleaseResult, RoomRegistry } from "./room-registry.js";
 import type { PresenceTracker } from "./presence-tracker.js";
 import type { StatusCoalescer } from "./status-coalescer.js";
 import type { RoomModeService } from "./mode/room-mode.service.js";
@@ -57,6 +57,7 @@ export class RoomManager {
   // live-but-idle origin keeps its claim; a crashed origin's claim expires).
   private ownershipHeartbeat: NodeJS.Timeout | null = null;
   private static readonly OWNERSHIP_HEARTBEAT_MS = 30_000;
+  private ownershipReleased = false;
 
   constructor(
     private readonly workerManager: WorkerManager,
@@ -393,6 +394,17 @@ export class RoomManager {
     }
   }
 
+  /**
+   * Graceful shutdown: give up the claims of every Room held here. No await before the
+   * registry call: a close that already began has its claim delete queued ahead of ours,
+   * and a later one sees the flag.
+   */
+  async releaseOwnership(): Promise<ReleaseResult> {
+    this.ownershipReleased = true;
+    if (!this.roomRegistry) return { rooms: 0, released: 0, failed: 0 };
+    return this.roomRegistry.releaseOwnership(this.listRoomIds(), config.INSTANCE_ID);
+  }
+
   stopLivestreamRooms(): void {
     this.livestreamRooms.stopAll();
   }
@@ -646,6 +658,13 @@ export class RoomManager {
   }
 
   async closeRoom(roomId: string, reason = "host_left"): Promise<void> {
+    // Another box may own the Room by now: a close here would delete its claim, Seats
+    // and state.
+    if (this.ownershipReleased) {
+      logger.info({ roomId, reason }, "Room close skipped — ownership already released");
+      return;
+    }
+
     const cluster = this.rooms.get(roomId);
     if (!cluster) {
       // no local cluster — either the Room was already closed

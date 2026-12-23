@@ -111,6 +111,12 @@ export class BroadcastPublishController {
     this.enqueue(roomId, () => this.stopRoom(roomId));
   }
 
+  /** Resolves once no Room has an operation running or queued. Uncapped. */
+  async whenIdle(): Promise<void> {
+    // More work can be queued while we wait, so look again after each round.
+    while (this.chains.size > 0) await Promise.all(this.chains.values());
+  }
+
   // EXECUTE
 
   private async startBroadcast(roomId: string): Promise<void> {
