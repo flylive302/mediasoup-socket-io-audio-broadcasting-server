@@ -331,21 +331,23 @@ variable "app_drain_ceiling_seconds" {
 variable "drain_hook_margin_seconds" {
   description = <<-EOT
     Seconds added to app_drain_ceiling_seconds to size the ASG terminate-hook heartbeat.
-    30s matches the app's own hard-kill margin (`src/index.ts`: DRAIN_CEILING_MS + 30_000),
-    so AWS holds the instance for exactly as long as the process can still be alive.
-    Total heartbeat = 120 + 30 = 150s.
+    Covers every step of the window outside the app's own drain, at its worst case:
+    detection lag 10 + drain poll tick 5 + settle 10 + DNS removal 10 (two API calls of 5)
+    + container stop 60 = 95s. The other 25s are for the AWS calls themselves.
+    Total heartbeat = 120 + 120 = 240s.
   EOT
   type        = number
-  default     = 30
+  default     = 120
 
   # The margin must cover everything that happens INSIDE the hook window but OUTSIDE the app's
   # drain: the lifecycle-state detection lag (up to one lifecycle_poll_interval_seconds — the
-  # hook's clock starts when AWS transitions the instance, not when the script notices) plus one
-  # drain poll tick. A margin at or below that reintroduces the unrecoverable race this ticket
-  # exists to kill: complete-lifecycle-action losing to hook expiry, with no heartbeat ever sent.
+  # hook's clock starts when AWS transitions the instance, not when the script notices), one
+  # drain poll tick, and the steps after the drain (settle, two DNS API calls, container stop).
+  # A margin at or below that sum lets complete-lifecycle-action lose to hook expiry, and AWS
+  # then cuts the container stop short; the script never sends a heartbeat to extend the window.
   validation {
-    condition     = var.drain_hook_margin_seconds > var.lifecycle_poll_interval_seconds + var.drain_poll_interval_seconds
-    error_message = "drain_hook_margin_seconds must EXCEED lifecycle_poll_interval_seconds + drain_poll_interval_seconds — otherwise the detection lag alone can consume the whole margin."
+    condition     = var.drain_hook_margin_seconds > var.lifecycle_poll_interval_seconds + var.drain_poll_interval_seconds + var.drain_settle_seconds + 2 * var.dns_api_timeout_seconds + var.container_stop_timeout_seconds
+    error_message = "drain_hook_margin_seconds must EXCEED lifecycle_poll_interval_seconds + drain_poll_interval_seconds + drain_settle_seconds + 2 x dns_api_timeout_seconds + container_stop_timeout_seconds — otherwise AWS can close the terminate hook before the container has stopped."
   }
 }
 
@@ -378,6 +380,52 @@ variable "drain_poll_interval_seconds" {
   validation {
     condition     = var.drain_poll_interval_seconds >= 1
     error_message = "drain_poll_interval_seconds must be at least 1."
+  }
+}
+
+variable "drain_settle_seconds" {
+  description = <<-EOT
+    Wait between the end of the drain and the removal of this instance's DNS record. A client
+    whose Room just moved makes its first reconnect to THIS address, and only then learns the
+    new one, so the address must outlive the last move. Charged against drain_hook_margin_seconds.
+  EOT
+  type        = number
+  default     = 10
+
+  validation {
+    condition     = var.drain_settle_seconds >= 1
+    error_message = "drain_settle_seconds must be at least 1."
+  }
+}
+
+variable "dns_api_timeout_seconds" {
+  description = <<-EOT
+    Hard cap (`curl --max-time`) on EACH of the two Cloudflare calls that remove this instance's
+    DNS record at terminate time (look up the id, delete it). Charged twice against
+    drain_hook_margin_seconds.
+  EOT
+  type        = number
+  default     = 5
+
+  # 0 means "no limit" to curl, not "give up at once".
+  validation {
+    condition     = var.dns_api_timeout_seconds >= 1
+    error_message = "dns_api_timeout_seconds must be at least 1."
+  }
+}
+
+variable "container_stop_timeout_seconds" {
+  description = <<-EOT
+    `docker stop -t` for the msab container, after the drain: how long the app gets between
+    SIGTERM and SIGKILL. The drain is already over by then, so the app only runs its shutdown
+    steps. Charged against drain_hook_margin_seconds.
+  EOT
+  type        = number
+  default     = 60
+
+  validation {
+    condition     = var.container_stop_timeout_seconds >= 1
+    error_message = "container_stop_timeout_seconds must be at least 1."
   }
 }
 

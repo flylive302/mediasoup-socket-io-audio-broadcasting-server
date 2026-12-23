@@ -93,7 +93,7 @@ run "drain_window_values_cannot_diverge" {
   # 5. No stale 900s literal anywhere in the rendered script.
   assert {
     condition     = !strcontains(output.user_data_rendered, "\nMAX_DRAIN_WAIT=900\n")
-    error_message = "The 900s MAX_DRAIN_WAIT literal must never come back — AWS closes the window at 150s"
+    error_message = "The 900s MAX_DRAIN_WAIT literal must never come back — the drain has to end inside the terminate-hook window"
   }
 
   # 6. Detection lag is rendered too, not a literal. The hook's clock starts when AWS
@@ -102,6 +102,114 @@ run "drain_window_values_cannot_diverge" {
   assert {
     condition     = strcontains(output.user_data_rendered, "\nPOLL_INTERVAL=${var.lifecycle_poll_interval_seconds}\n")
     error_message = "The lifecycle detection poll interval must be rendered from a variable — it is part of the drain budget, not free"
+  }
+
+  # 7. So are the steps after the drain.
+  assert {
+    condition     = strcontains(output.user_data_rendered, "\nSETTLE_WAIT=${var.drain_settle_seconds}\n") && strcontains(output.user_data_rendered, "\nSTOP_TIMEOUT=${var.container_stop_timeout_seconds}\n")
+    error_message = "The settle wait and the container stop timeout must be rendered from their variables — both are part of the drain budget"
+  }
+
+  assert {
+    condition     = var.container_stop_timeout_seconds == 60
+    error_message = "The app gets 60s between SIGTERM and SIGKILL — docker's own default of 10s kills it in the middle of its shutdown steps"
+  }
+
+  # 8. The whole worst case, end to end, is STRICTLY below the heartbeat.
+  assert {
+    condition     = var.lifecycle_poll_interval_seconds + var.app_drain_ceiling_seconds + var.drain_poll_interval_seconds + var.drain_settle_seconds + 2 * var.dns_api_timeout_seconds + var.container_stop_timeout_seconds < aws_autoscaling_lifecycle_hook.terminating.heartbeat_timeout
+    error_message = "Detection lag + drain + settle + DNS removal + container stop must be STRICTLY below the terminate-hook heartbeat — otherwise AWS terminates the instance while the app is still stopping"
+  }
+
+  assert {
+    condition     = aws_autoscaling_lifecycle_hook.terminating.heartbeat_timeout == 240
+    error_message = "Today's budget must resolve to a 240s heartbeat (120 app ceiling + 120 margin)"
+  }
+}
+
+# -----------------------------------------------------------------------------
+# The ORDER of the terminate steps. Matched on the commands inside the drain
+# heredoc, never on prose, so a comment that names a step cannot satisfy it. The
+# DNS record in particular must outlive the drain: a client only learns its
+# Room's new address by reconnecting to the old one.
+# -----------------------------------------------------------------------------
+run "terminate_steps_run_in_order" {
+  command = plan
+
+  module {
+    source = "./modules/autoscaling"
+  }
+
+  variables {
+    manage_instance_dns = true
+    audio_domain        = "audio.flyliveapp.com"
+    cloudflare_zone_id  = "mock-zone-id"
+  }
+
+  assert {
+    condition = can(regex(join("", [
+      "(?s)<< 'DRAINEOF'\n.*",
+      "\"\\$LIFECYCLE_STATE\" = \"Terminating:Wait\".*",
+      "-X POST [^\n]*\n[^\n]*\n[^\n]*/admin/drain\\?timeout=.*",
+      "while \\[ \\$ELAPSED -lt \\$MAX_DRAIN_WAIT \\].*",
+      "\n    sleep \\$SETTLE_WAIT\n.*",
+      "-X GET \"https://api\\.cloudflare\\.com/.*",
+      "-X DELETE \"https://api\\.cloudflare\\.com/.*",
+      "\n    docker stop -t \\$STOP_TIMEOUT msab .*",
+      "aws autoscaling complete-lifecycle-action .*",
+      "\nDRAINEOF\n",
+    ]), output.user_data_rendered))
+    error_message = "Terminate order must be: Terminating:Wait -> /admin/drain -> poll -> settle -> DNS removal -> docker stop -> complete-lifecycle-action"
+  }
+
+  # Each step exists exactly once in the heredoc, so the match above cannot be
+  # satisfied by a second copy that hides an early one.
+  assert {
+    condition = alltrue([
+      for step in ["/admin/drain?timeout=", "sleep $SETTLE_WAIT", "-X GET \"https://api.cloudflare.com/", "-X DELETE \"https://api.cloudflare.com/", "docker stop -t ", "aws autoscaling complete-lifecycle-action "] :
+      length(split(step, split("\nDRAINEOF\n", split("<< 'DRAINEOF'\n", output.user_data_rendered)[1])[0])) == 2
+    ])
+    error_message = "Every terminate step must appear exactly once in the drain script"
+  }
+
+  # Both DNS calls are capped, by the variable.
+  assert {
+    condition     = length(regexall("curl [^\n]*--max-time ${var.dns_api_timeout_seconds} [^\n]*api\\.cloudflare\\.com", split("\nDRAINEOF\n", output.user_data_rendered)[0])) == 2
+    error_message = "Both terminate-time Cloudflare calls must carry --max-time from dns_api_timeout_seconds — an uncapped call can eat the whole hook window"
+  }
+
+  # Best effort: neither step may exit the script (it runs under `set -euo pipefail`).
+  assert {
+    condition     = strcontains(output.user_data_rendered, "cut -d'\"' -f4 || true)") && strcontains(output.user_data_rendered, "docker stop -t $STOP_TIMEOUT msab >/dev/null 2>&1 || ")
+    error_message = "A failed DNS lookup or container stop must never exit the drain script before complete-lifecycle-action"
+  }
+}
+
+# The same order without the DNS step, and with a stop time that is not the default.
+run "container_stops_before_completion_without_managed_dns" {
+  command = plan
+
+  module {
+    source = "./modules/autoscaling"
+  }
+
+  variables {
+    container_stop_timeout_seconds = 45
+  }
+
+  assert {
+    condition     = strcontains(output.user_data_rendered, "\nSTOP_TIMEOUT=45\n")
+    error_message = "The container stop timeout must track its variable"
+  }
+
+  assert {
+    condition     = can(regex("(?s)while \\[ \\$ELAPSED -lt .*\n    sleep \\$SETTLE_WAIT\n.*\n    docker stop -t \\$STOP_TIMEOUT msab .*aws autoscaling complete-lifecycle-action .*\nDRAINEOF\n", output.user_data_rendered))
+    error_message = "Settle and container stop must run before complete-lifecycle-action even when this instance manages no DNS record"
+  }
+
+  assert {
+    condition     = !strcontains(split("\nDRAINEOF\n", output.user_data_rendered)[0], "api.cloudflare.com")
+    error_message = "With manage_instance_dns unset the drain script must make no Cloudflare call"
   }
 }
 
@@ -121,6 +229,26 @@ run "drain_hook_margin_must_exceed_detection_lag_plus_a_tick" {
     drain_hook_margin_seconds       = 12
     lifecycle_poll_interval_seconds = 10
     drain_poll_interval_seconds     = 5
+  }
+
+  expect_failures = [
+    var.drain_hook_margin_seconds,
+  ]
+}
+
+# -----------------------------------------------------------------------------
+# …and the steps after the drain. 95 is exactly their sum with the defaults
+# (10 + 5 + 10 + 2 x 5 + 60): a tie leaves nothing for the AWS calls, so it must fail.
+# -----------------------------------------------------------------------------
+run "drain_hook_margin_must_exceed_every_step_outside_the_drain" {
+  command = plan
+
+  module {
+    source = "./modules/autoscaling"
+  }
+
+  variables {
+    drain_hook_margin_seconds = 95
   }
 
   expect_failures = [
@@ -163,13 +291,13 @@ run "drain_window_still_ordered_at_a_different_ceiling" {
 
   variables {
     app_drain_ceiling_seconds   = 200
-    drain_hook_margin_seconds   = 30
+    drain_hook_margin_seconds   = 100
     drain_poll_interval_seconds = 5
   }
 
   assert {
-    condition     = aws_autoscaling_lifecycle_hook.terminating.heartbeat_timeout == 230
-    error_message = "Hook heartbeat must track a changed app ceiling (200 + 30 = 230)"
+    condition     = aws_autoscaling_lifecycle_hook.terminating.heartbeat_timeout == 300
+    error_message = "Hook heartbeat must track a changed app ceiling (200 + 100 = 300)"
   }
 
   assert {
@@ -185,6 +313,11 @@ run "drain_window_still_ordered_at_a_different_ceiling" {
   assert {
     condition     = 205 < aws_autoscaling_lifecycle_hook.terminating.heartbeat_timeout
     error_message = "Ordering must survive a changed ceiling: poll ceiling < hook heartbeat"
+  }
+
+  assert {
+    condition     = 10 + 205 + 10 + 10 + 60 < aws_autoscaling_lifecycle_hook.terminating.heartbeat_timeout
+    error_message = "The whole worst case must survive a changed ceiling too (295 < 300)"
   }
 }
 
