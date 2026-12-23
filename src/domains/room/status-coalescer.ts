@@ -23,6 +23,7 @@ import type { RoomStatusUpdate } from "@src/integrations/types.js";
 export class StatusCoalescer {
   /** roomId → latest pending status update (last write wins within a window). */
   private readonly pending = new Map<string, RoomStatusUpdate>();
+  private readonly sending = new Set<Promise<void>>();
   private timer: NodeJS.Timeout | null = null;
 
   constructor(
@@ -73,7 +74,13 @@ export class StatusCoalescer {
     );
   }
 
-  private async send(roomId: string, status: RoomStatusUpdate): Promise<void> {
+  private send(roomId: string, status: RoomStatusUpdate): Promise<void> {
+    const sending = this.post(roomId, status).finally(() => this.sending.delete(sending));
+    this.sending.add(sending);
+    return sending;
+  }
+
+  private async post(roomId: string, status: RoomStatusUpdate): Promise<void> {
     try {
       await this.laravelClient.updateRoomStatus(roomId, status);
     } catch (err) {
@@ -82,13 +89,17 @@ export class StatusCoalescer {
     }
   }
 
-  /** Flush anything pending + stop the timer (graceful shutdown). */
+  /**
+   * Flush anything pending + stop the timer, then wait for every send still on its
+   * way: one that lands after another box owns the Room would overwrite its status.
+   */
   async stop(): Promise<void> {
     if (this.timer) {
       clearInterval(this.timer);
       this.timer = null;
     }
     await this.flushAll();
+    while (this.sending.size > 0) await Promise.all(this.sending);
     this.logger.info("Status coalescer stopped");
   }
 }

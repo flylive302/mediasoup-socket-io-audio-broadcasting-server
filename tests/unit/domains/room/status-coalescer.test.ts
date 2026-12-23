@@ -116,6 +116,58 @@ describe("StatusCoalescer", () => {
     expect(laravel.updateRoomStatus).toHaveBeenCalledTimes(1);
   });
 
+  describe("stop() while an earlier send is still on its way", () => {
+    let answer: () => void;
+
+    beforeEach(() => {
+      laravel.updateRoomStatus.mockImplementationOnce(
+        () => new Promise<void>((resolve) => (answer = resolve)),
+      );
+    });
+
+    async function expectStopToWaitForTheAnswer() {
+      expect(laravel.updateRoomStatus).toHaveBeenCalledTimes(1);
+      expect(coalescer.pendingCount()).toBe(0);
+      const stopped = vi.fn();
+      const stopping = coalescer.stop().then(stopped);
+
+      await vi.advanceTimersByTimeAsync(WINDOW_MS * 5);
+      expect(stopped).not.toHaveBeenCalled();
+
+      answer();
+      await stopping;
+    }
+
+    it("waits for a send the window timer started", async () => {
+      coalescer.submit("r1", live(1));
+      await vi.advanceTimersByTimeAsync(WINDOW_MS);
+      await expectStopToWaitForTheAnswer();
+    });
+
+    it("waits for a send flushNow started", async () => {
+      void coalescer.flushNow("r1", live(0));
+      await expectStopToWaitForTheAnswer();
+    });
+
+    it("waits for a send that starts while it is already waiting", async () => {
+      void coalescer.flushNow("r1", live(0));
+      const stopped = vi.fn();
+      const stopping = coalescer.stop().then(stopped);
+      let answerLate!: () => void;
+      laravel.updateRoomStatus.mockImplementationOnce(
+        () => new Promise<void>((resolve) => (answerLate = resolve)),
+      );
+      void coalescer.flushNow("r2", live(0));
+
+      answer();
+      await vi.advanceTimersByTimeAsync(WINDOW_MS);
+      expect(stopped).not.toHaveBeenCalled();
+
+      answerLate();
+      await stopping;
+    });
+  });
+
   it("swallows a Laravel flush failure (fire-and-forget, never throws)", async () => {
     laravel.updateRoomStatus.mockRejectedValueOnce(new Error("boom"));
     coalescer.submit("r1", live(1));

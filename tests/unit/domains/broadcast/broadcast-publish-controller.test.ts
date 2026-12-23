@@ -221,3 +221,78 @@ describe("BroadcastPublishController gating", () => {
     expect(publisher.stop).toHaveBeenCalled();
   });
 });
+
+describe("BroadcastPublishController whenIdle", () => {
+  /** Resolves to true once `p` settles, false if it is still pending after a flush. */
+  async function settledAfter(p: Promise<void>, flush: () => Promise<void>) {
+    let settled = false;
+    void p.then(() => {
+      settled = true;
+    });
+    await flush();
+    return settled;
+  }
+
+  async function broadcastingWithSlowStops() {
+    const cluster = makeCluster([{ producerId: "a" }]);
+    const ctx = setup(cluster);
+    const endStop: Array<() => void> = [];
+    vi.mocked(ctx.publisher.stop).mockImplementation(
+      () => new Promise<void>((resolve) => endStop.push(resolve)),
+    );
+    ctx.controller.onModeTransition("room1", "promote");
+    ctx.controller.onModeTransition("room2", "promote");
+    await ctx.flush();
+    return { ...ctx, endStop };
+  }
+
+  it("resolves at once when nothing is running", async () => {
+    const { controller, flush } = setup(makeCluster([]));
+    expect(await settledAfter(controller.whenIdle(), flush)).toBe(true);
+  });
+
+  it("resolves at once when HLS is disabled", async () => {
+    const { controller, flush } = setup(makeCluster([{ producerId: "a" }]), false);
+    controller.onModeTransition("room1", "promote");
+    expect(await settledAfter(controller.whenIdle(), flush)).toBe(true);
+  });
+
+  it("waits for a running stop, and for one queued while it waits", async () => {
+    const { controller, flush, endStop } = await broadcastingWithSlowStops();
+    controller.onRoomClosed("room1");
+    await flush();
+    const idle = controller.whenIdle();
+    expect(await settledAfter(idle, flush)).toBe(false);
+
+    controller.onRoomClosed("room2");
+    await flush();
+    endStop[0]!();
+    expect(await settledAfter(idle, flush)).toBe(false);
+
+    endStop[1]!();
+    expect(await settledAfter(idle, flush)).toBe(true);
+  });
+
+  it("waits for an operation queued behind another in the same Room", async () => {
+    const { controller, flush, endStop } = await broadcastingWithSlowStops();
+    controller.onRoomClosed("room1");
+    await flush();
+    const idle = controller.whenIdle();
+    controller.onModeTransition("room1", "promote");
+    controller.onModeTransition("room1", "demote");
+
+    endStop[0]!();
+    expect(await settledAfter(idle, flush)).toBe(false);
+
+    await vi.waitFor(() => expect(endStop).toHaveLength(2));
+    endStop[1]!();
+    expect(await settledAfter(idle, flush)).toBe(true);
+  });
+
+  it("still resolves when the stop fails", async () => {
+    const { controller, publisher, flush } = await broadcastingWithSlowStops();
+    vi.mocked(publisher.stop).mockRejectedValue(new Error("r2 down"));
+    controller.onRoomClosed("room1");
+    expect(await settledAfter(controller.whenIdle(), flush)).toBe(true);
+  });
+});
