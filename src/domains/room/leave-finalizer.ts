@@ -22,6 +22,8 @@ import { announcesLeave } from "@src/domains/livestream-video/livestream-video.g
 import { closeUserMic } from "@src/domains/media/close-user-mic.js";
 import type { Socket } from "socket.io";
 import type { AppContext } from "@src/context.js";
+import type { ClientData } from "@src/client/clientManager.js";
+import type { RoomMediaCluster } from "@src/domains/media/roomMediaCluster.js";
 
 export interface FinalizeLeaveOptions {
   /** True when invoked from the `disconnect` handler (socket already gone). */
@@ -33,7 +35,7 @@ export interface FinalizeLeaveOptions {
  * instance, other than `socket`? Same-instance is the right scope: Laravel
  * pins every join of a room to its CAS owner, so a reconnect lands here.
  */
-function hasOtherLiveSocketInRoom(
+export function hasOtherLiveSocketInRoom(
   socket: Socket,
   context: AppContext,
   userId: number,
@@ -43,6 +45,22 @@ function hasOtherLiveSocketInRoom(
   return siblings.some(
     (sid) => sid !== socket.id && socket.nsp.sockets.get(sid)?.connected === true,
   );
+}
+
+/** This client's mediasoup transports in one Room. Run before clearClientRoom(), which forgets them. */
+export function closeClientTransports(
+  client: ClientData | undefined,
+  cluster: RoomMediaCluster | undefined,
+): void {
+  if (!client || !cluster) return;
+  for (const [transportId] of client.transports) {
+    try {
+      const transport = cluster.getTransport(transportId);
+      if (transport && !transport.closed) transport.close();
+    } catch {
+      // Worker may already be gone — nothing to clean up.
+    }
+  }
 }
 
 /**
@@ -66,20 +84,8 @@ export async function finalizeLeave(
     cascadeRelay,
   } = context;
 
-  // Close this client's mediasoup transports for the Room. Must run before
-  // clearClientRoom(), which wipes the client's transport tracking.
-  const client = clientManager.getClient(socket.id);
   const cluster = roomManager.getRoom(roomId);
-  if (client && cluster) {
-    for (const [transportId] of client.transports) {
-      try {
-        const transport = cluster.getTransport(transportId);
-        if (transport && !transport.closed) transport.close();
-      } catch {
-        // Worker may already be gone — nothing to clean up.
-      }
-    }
-  }
+  closeClientTransports(clientManager.getClient(socket.id), cluster);
 
   // Stale-socket disconnect: a phone that loses
   // its connection silently opens a NEW socket and re-joins at once; the OLD
@@ -127,9 +133,12 @@ export async function finalizeLeave(
     : await seatRepository.leaveSeat(roomId, String(userId));
   // The leaver's own transports are closed above; this reaches their other devices.
   if (seatResult.success) closeUserMic(roomId, userId, "room-leave", context);
-  clientManager.clearClientRoom(socket.id);
+  // A late leave must not clear the Room the same socket has entered since.
+  if (clientManager.getClient(socket.id)?.roomId === roomId) {
+    clientManager.clearClientRoom(socket.id);
+  }
   await Promise.all([
-    userRoomRepository.clearUserRoom(userId),
+    userRoomRepository.clearUserRoom(userId, roomId),
     autoCloseService.recordActivity(roomId),
   ]);
 
@@ -151,7 +160,10 @@ export async function finalizeLeave(
       cascadeRelay,
     );
   }
-  if (announcesLeave(cluster?.kind, () => roomManager.livestreamHostOf(roomId), userId)) {
+  // The Room was cleared above, so naming it again means this leave hung and a newer
+  // join of the same Room went ahead: the user stays in.
+  const isBackIn = clientManager.getClient(socket.id)?.roomId === roomId;
+  if (!isBackIn && announcesLeave(cluster?.kind, () => roomManager.livestreamHostOf(roomId), userId)) {
     emitToRoom(socket, roomId, "room:userLeft", { userId }, cascadeRelay);
   }
 
@@ -164,7 +176,7 @@ export async function finalizeLeave(
 
   // On disconnect the socket is already out of its rooms; this is a harmless
   // no-op there and the authoritative leave on the explicit path.
-  socket.leave(roomId);
+  if (!isBackIn) socket.leave(roomId);
 
   // Presence-authoritative count (leaver now excluded), and heal the advisory
   // integer to it. THIS is the symmetric backend update both paths share.

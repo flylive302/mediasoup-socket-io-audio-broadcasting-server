@@ -38,6 +38,8 @@ interface HarnessOpts {
   // room-47 stale-socket fix: other socket ids this user holds in ROOM on this
   // instance, each with its live/dead state as the namespace reports it.
   siblingSockets?: Array<{ id: string; connected: boolean }>;
+  /** The Room this socket is in by the time the leave runs. Default: ROOM. */
+  clientRoomId?: string;
 }
 
 function harness(members: Set<string>, opts: HarnessOpts = {}) {
@@ -66,7 +68,13 @@ function harness(members: Set<string>, opts: HarnessOpts = {}) {
   const submit = vi.fn();
   const recordActivity = vi.fn(async () => {});
   const clearUserRoom = vi.fn(async () => {});
-  const clearClientRoom = vi.fn();
+  const client: { roomId?: string; transports: Map<string, string> } = {
+    roomId: opts.clientRoomId ?? ROOM,
+    transports: new Map(),
+  };
+  const clearClientRoom = vi.fn(() => {
+    delete client.roomId;
+  });
   const emit = vi.fn();
   const leaveSeat = vi.fn(async () => opts.leaveResult ?? { success: false });
   const reserveSeat = vi.fn(async () => opts.reservedIndices ?? []);
@@ -74,7 +82,7 @@ function harness(members: Set<string>, opts: HarnessOpts = {}) {
   const context = {
     roomManager: { getRoom: () => undefined },
     clientManager: {
-      getClient: () => ({ transports: new Map() }),
+      getClient: () => client,
       clearClientRoom,
       getSocketIdsByUserInRoom: () => [
         LEAVER,
@@ -183,9 +191,23 @@ describe("finalizeLeave — symmetric leave/disconnect (Cause A / H3)", () => {
       const members = viaDisconnect ? new Set(["x"]) : new Set([LEAVER, "x"]);
       const { h } = await captureStatus(members, viaDisconnect);
       expect(h.recordActivity).toHaveBeenCalledWith(ROOM);
-      expect(h.clearUserRoom).toHaveBeenCalledWith(LEAVER_ID);
+      expect(h.clearUserRoom).toHaveBeenCalledWith(LEAVER_ID, ROOM);
       expect(h.clearClientRoom).toHaveBeenCalledWith(LEAVER);
     }
+  });
+});
+
+describe("finalizeLeave — the socket is already in another Room", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it("a late leave of the old Room does not clear the new one", async () => {
+    const { h } = await captureStatus(new Set([LEAVER, "sock-other"]), false, {
+      clientRoomId: "room-2",
+    });
+    expect(h.clearClientRoom).not.toHaveBeenCalled();
+    expect(h.clearUserRoom).toHaveBeenCalledWith(LEAVER_ID, ROOM);
+    expect(h.socket.leave).toHaveBeenCalledWith(ROOM);
+    expect(emittedEvents(h.emit)).toEqual(["room:userLeft"]);
   });
 });
 
@@ -257,7 +279,7 @@ describe("finalizeLeave — seat reservation across reconnect (realtime-22 rewor
     expect(count).toBe(1);
     expect(h.submit).toHaveBeenCalled();
     expect(h.recordActivity).toHaveBeenCalledWith(ROOM);
-    expect(h.clearUserRoom).toHaveBeenCalledWith(LEAVER_ID);
+    expect(h.clearUserRoom).toHaveBeenCalledWith(LEAVER_ID, ROOM);
     expect(h.clearClientRoom).toHaveBeenCalledWith(LEAVER);
     expect(emittedEvents(h.emit)).toContain("room:userLeft");
   });
@@ -311,7 +333,7 @@ describe("finalizeLeave — stale socket while the user is live on a newer socke
       leaveResult: { success: true, seatIndex: 3, clearedSeatIndices: [3] },
     });
     expect(h.leaveSeat).toHaveBeenCalled();
-    expect(h.clearUserRoom).toHaveBeenCalledWith(LEAVER_ID);
+    expect(h.clearUserRoom).toHaveBeenCalledWith(LEAVER_ID, ROOM);
     expect(emittedEvents(h.emit)).toContain("room:userLeft");
   });
 });

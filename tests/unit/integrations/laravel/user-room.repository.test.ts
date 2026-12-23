@@ -21,7 +21,7 @@ import { metrics } from "@src/infrastructure/metrics.js";
 function createMockRedis() {
   return {
     setex: vi.fn().mockResolvedValue("OK"),
-    del: vi.fn().mockResolvedValue(1),
+    eval: vi.fn().mockResolvedValue(1),
     get: vi.fn().mockResolvedValue(null),
   } as any;
 }
@@ -74,17 +74,28 @@ describe("UserRoomRepository (RL-015)", () => {
   // ─── clearUserRoom ────────────────────────────────────────────
 
   describe("clearUserRoom", () => {
-    it("deletes the user room key", async () => {
-      const result = await repo.clearUserRoom(42);
+    // What the script does is pinned against a real Redis in
+    // tests/integration/room/user-room.redis.test.ts.
+    it("compares and deletes in one step, for the Room being left", async () => {
+      const result = await repo.clearUserRoom(42, "room-99");
 
       expect(result).toBe(true);
-      expect(redis.del).toHaveBeenCalledWith("user:42:room");
+      expect(redis.eval).toHaveBeenCalledTimes(1);
+      expect(redis.eval).toHaveBeenCalledWith(expect.any(String), 1, "user:42:room", "room-99");
+      expect(redis.get).not.toHaveBeenCalled();
+    });
+
+    it("says so when the entry names another Room and was kept", async () => {
+      redis.eval.mockResolvedValue(0);
+
+      expect(await repo.clearUserRoom(42, "room-99")).toBe(false);
+      expect(logger.error).not.toHaveBeenCalled();
     });
 
     it("returns false on Redis error", async () => {
-      redis.del.mockRejectedValue(new Error("Redis down"));
+      redis.eval.mockRejectedValue(new Error("Redis down"));
 
-      const result = await repo.clearUserRoom(42);
+      const result = await repo.clearUserRoom(42, "room-99");
 
       expect(result).toBe(false);
       expect(logger.error).toHaveBeenCalled();
@@ -151,9 +162,9 @@ describe("UserRoomRepository — Redis degradation instrumentation", () => {
   });
 
   it("labels a failed delete as user-room/delete and still returns false", async () => {
-    redis.del.mockRejectedValue(new Error("READONLY"));
+    redis.eval.mockRejectedValue(new Error("READONLY"));
 
-    await expect(repo.clearUserRoom(1)).resolves.toBe(false);
+    await expect(repo.clearUserRoom(1, "room-1")).resolves.toBe(false);
     expect(metrics.redisDegradations.inc).toHaveBeenCalledWith({
       subsystem: "user-room",
       operation: "delete",

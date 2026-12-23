@@ -80,6 +80,7 @@ describe("ejectRoomMember — producer + music cleanup (dj-talk-over/02)", () =>
     const musicProducer = makeProducer(userId);
     const localClient = {
       userId,
+      roomId: "room-1",
       producers: new Map([
         ["mic", "prod-mic"],
         ["music", "prod-music"],
@@ -234,5 +235,58 @@ describe("ejectRoomMember — Room Video release (room-video-player/03)", () => 
   it("never touches video when the flag is absent", async () => {
     await ejectRoomMember(deps(42) as any, "room-1", 42);
     expect(releaseVideoMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("ejectRoomMember — which sockets it touches", () => {
+  const userId = 42;
+
+  function deps(client: Record<string, unknown> | undefined) {
+    const io = makeIo(makeTargetSocket(userId));
+    return {
+      io,
+      seatRepository: { leaveSeat: vi.fn().mockResolvedValue({ success: false }) },
+      clientManager: { getClient: vi.fn(() => client), clearClientRoom: vi.fn() },
+      roomStateRepo: { adjustParticipantCount: vi.fn().mockResolvedValue(3) },
+      statusCoalescer: { submit: vi.fn() },
+      userRoomRepository: { clearUserRoom: vi.fn().mockResolvedValue(true) },
+      logger: makeLogger(),
+      redis: makeMusicRedis(null),
+      cascadeRelay: null,
+      getRoom: vi.fn(() => ({ getProducer: vi.fn() })),
+    };
+  }
+
+  it("a socket that moved to another Room during the lookup keeps that Room and its producers", async () => {
+    const client = { userId, roomId: "room-2", producers: new Map([["mic", "prod-new"]]), isSpeaker: true };
+    const d = deps(client);
+
+    await ejectRoomMember(d as any, "room-1", userId);
+
+    expect(d.clientManager.clearClientRoom).not.toHaveBeenCalled();
+    expect(client.producers.get("mic")).toBe("prod-new");
+    expect(d.userRoomRepository.clearUserRoom).toHaveBeenCalledWith(userId, "room-1");
+  });
+
+  it("a kick still counts only the sockets of this instance", async () => {
+    const d = deps(undefined);
+
+    await ejectRoomMember(d as any, "room-1", userId);
+
+    expect(d.io.in).toHaveBeenCalledWith("room-1");
+    expect(d.roomStateRepo.adjustParticipantCount).toHaveBeenCalledWith("room-1", 0);
+  });
+
+  it("known sockets: no lookup of the Room's members, and those of other instances are counted", async () => {
+    const d = deps(undefined);
+    const known = { id: "far", rooms: new Set(["far", "room-1"]), leave: vi.fn() };
+
+    await ejectRoomMember(d as any, "room-1", userId, [known]);
+
+    expect(d.io.in).not.toHaveBeenCalled();
+    expect(known.leave).toHaveBeenCalledWith("room-1");
+    expect(d.roomStateRepo.adjustParticipantCount).toHaveBeenCalledWith("room-1", -1);
+    // The record already names the user's new Room.
+    expect(d.userRoomRepository.clearUserRoom).not.toHaveBeenCalled();
   });
 });

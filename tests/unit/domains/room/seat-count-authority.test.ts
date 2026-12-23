@@ -115,6 +115,7 @@ function createMockContext(state: Record<string, unknown> | null) {
     roomRegistry: null,
     autoCloseService: { recordActivity: vi.fn().mockResolvedValue(undefined) },
     userRoomRepository: { setUserRoom: vi.fn().mockResolvedValue(undefined) },
+    userSocketRepository: { getSocketIds: vi.fn().mockResolvedValue([]) },
     laravelClient: { updateRoomStatus: vi.fn().mockResolvedValue(undefined) },
     statusCoalescer: { submit: vi.fn() },
     redis: {},

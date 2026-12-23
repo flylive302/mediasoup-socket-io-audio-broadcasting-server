@@ -5,12 +5,13 @@
 import { createHandler, type HandlerResult } from "@src/shared/handler.utils.js";
 import { leaveRoomSchema } from "@src/socket/schemas.js";
 import { performRoomLeave } from "@src/domains/room/room-leave.js";
+import { runRoomOp } from "@src/domains/room/room-op-queue.js";
 
 export const leaveRoomHandler = createHandler(
   "room:leave",
   leaveRoomSchema,
   async (payload, socket, context): Promise<HandlerResult> => {
-    await performRoomLeave(socket, context, payload.roomId);
+    await runRoomOp(socket, () => performRoomLeave(socket, context, payload.roomId));
     return { success: true };
   },
 );
