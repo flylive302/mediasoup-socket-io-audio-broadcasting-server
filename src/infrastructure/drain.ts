@@ -3,7 +3,8 @@
  *
  * When drain mode is activated:
  * 1. Health endpoint returns 503 → NLB stops routing new connections
- * 2. Existing WebRTC rooms continue normally
+ * 2. Existing WebRTC rooms continue normally; under affinity they move to other
+ *    instances one by one (live-room-move.ts)
  * 3. When all rooms close, instance signals "drained"
  * 4. If lifecycle hook token is present, completes ASG lifecycle action
  *
@@ -17,6 +18,7 @@ import type { RoomManager } from "@src/domains/room/roomManager.js";
 import type { RepinBatchResult } from "@src/integrations/types.js";
 import { config } from "@src/config/index.js";
 import { logger } from "./logger.js";
+import type { LiveRoomMover, LiveRoomMoveSummary } from "./live-room-move.js";
 import { matchesRotatableKey, parsePreviousKeys } from "@src/shared/keyRotation.js";
 
 /** Honest outcome of a completed drain — see DrainReport. */
@@ -37,6 +39,8 @@ export interface DrainReport {
    * never changes what `outcome` means.
    */
   repin?: RepinSummary | null;
+  /** Totals of the live Room moves, null when none could start. Purely additive too. */
+  liveMoves?: LiveRoomMoveSummary | null;
 }
 
 /** Cumulative totals across all re-pin batches of one drain. */
@@ -69,12 +73,25 @@ export const REPIN_BATCH_INTERVAL_MS = 2_000;
 /** Consecutive Laravel failures before the loop gives up (drain continues regardless). */
 export const REPIN_MAX_CONSECUTIVE_FAILURES = 3;
 
+/**
+ * Laravel can lose the flag: its heartbeat writer puts back the entry it read before, so
+ * one that overlaps `draining: true` clears it, and new Rooms land here again.
+ */
+export const DRAINING_FLAG_REPEAT_MS = 10_000;
+
 let repinClient: DrainRepinClient | null = null;
 let repinSummary: RepinSummary | null = null;
+let liveRoomMover: Pick<LiveRoomMover, "start" | "stop" | "cancel" | "busy"> | null = null;
+let liveMoves: LiveRoomMoveSummary | null = null;
 
 /** Wire the Laravel client the drain loop re-pins through. Null clears it (tests). */
 export function registerDrainRepinClient(client: DrainRepinClient | null): void {
   repinClient = client;
+}
+
+/** Wire the mover of live Rooms. Null clears it (tests). */
+export function registerLiveRoomMover(mover: typeof liveRoomMover): void {
+  liveRoomMover = mover;
 }
 
 let draining = false;
@@ -83,6 +100,10 @@ let drainStartedAt: number | null = null;
 let drainTimeoutMs = 600_000; // 10 minutes default
 let drainTimeoutHandle: ReturnType<typeof setTimeout> | null = null;
 let drainPollHandle: ReturnType<typeof setInterval> | null = null;
+let flagRepeatHandle: ReturnType<typeof setInterval> | null = null;
+let flagInFlight: Promise<boolean> | null = null;
+/** Tells an async step of one drain that the drain was cancelled, or that a next one runs. */
+let currentDrain: symbol | null = null;
 let lastDrainReport: DrainReport | null = null;
 
 let onDrainComplete: ((report: DrainReport) => void) | null = null;
@@ -133,6 +154,8 @@ export function startDrain(
   drained = false;
   lastDrainReport = null;
   repinSummary = null;
+  liveMoves = null;
+  currentDrain = Symbol("drain");
   drainStartedAt = Date.now();
   drainTimeoutMs = opts?.timeoutMs ?? 600_000;
   onDrainComplete = opts?.onComplete ?? null;
@@ -155,7 +178,8 @@ export function startDrain(
     const roomCount = roomManager.getRoomCount();
     logger.info({ roomCount }, "Drain poll: checking active rooms");
 
-    if (roomCount === 0) {
+    // The last Room leaves the count before its claim is given up.
+    if (roomCount === 0 && !liveRoomMover?.busy) {
       completeDrain("all_rooms_closed", 0);
     }
   }, 5_000);
@@ -184,11 +208,21 @@ export function startDrain(
 async function runRepinLoop(client: DrainRepinClient): Promise<void> {
   repinSummary = { repinned: 0, unplaced: 0, remaining: -1, held: 0 };
 
-  const acknowledged = await client.setInstanceDraining(true);
+  const drain = currentDrain;
+  const acknowledged = await sendDrainingFlag(client, true);
   if (!acknowledged) {
     logger.warn(
       "Laravel did not acknowledge the draining flag — re-pins may land back on this instance",
     );
+  }
+
+  if (drain !== currentDrain) return;
+  if (!drained) {
+    flagRepeatHandle = setInterval(() => {
+      if (!flagInFlight) void sendDrainingFlag(client, true);
+    }, DRAINING_FLAG_REPEAT_MS);
+    flagRepeatHandle.unref();
+    liveMoves = liveRoomMover?.start() ?? null;
   }
 
   let consecutiveFailures = 0;
@@ -236,8 +270,23 @@ async function runRepinLoop(client: DrainRepinClient): Promise<void> {
   }
 }
 
+/** False when Laravel did not take the flag. Never rejects. */
+function sendDrainingFlag(client: DrainRepinClient, value: boolean): Promise<boolean> {
+  const sent = client
+    .setInstanceDraining(value)
+    .catch((error: unknown) => {
+      logger.warn({ error, draining: value }, "Failed to send the draining flag to Laravel");
+      return false;
+    })
+    .finally(() => {
+      if (flagInFlight === sent) flagInFlight = null;
+    });
+  flagInFlight = sent;
+  return sent;
+}
+
 /** setTimeout-based sleep that never keeps a shutting-down process alive. */
-function sleepUnref(ms: number): Promise<void> {
+export function sleepUnref(ms: number): Promise<void> {
   return new Promise((resolve) => {
     const handle = setTimeout(resolve, ms);
     handle.unref?.();
@@ -253,6 +302,8 @@ function completeDrain(outcome: DrainOutcome, roomsStillOpen: number): void {
   if (drained) return;
 
   drained = true;
+  liveRoomMover?.stop();
+  stopFlagRepeat();
 
   if (drainPollHandle) {
     clearInterval(drainPollHandle);
@@ -264,7 +315,7 @@ function completeDrain(outcome: DrainOutcome, roomsStillOpen: number): void {
   }
 
   const durationMs = drainStartedAt ? Date.now() - drainStartedAt : 0;
-  const report: DrainReport = { outcome, roomsStillOpen, durationMs, repin: repinSummary };
+  const report: DrainReport = { outcome, roomsStillOpen, durationMs, repin: repinSummary, liveMoves: liveMoves && { ...liveMoves } };
   lastDrainReport = report;
 
   if (outcome === "all_rooms_closed") {
@@ -282,6 +333,13 @@ function completeDrain(outcome: DrainOutcome, roomsStillOpen: number): void {
   onDrainComplete?.(report);
 }
 
+function stopFlagRepeat(): void {
+  if (flagRepeatHandle) {
+    clearInterval(flagRepeatHandle);
+    flagRepeatHandle = null;
+  }
+}
+
 /**
  * Reset drain state.
  *
@@ -296,7 +354,11 @@ export function resetDrain(): void {
   drainStartedAt = null;
   lastDrainReport = null;
   repinSummary = null;
+  liveMoves = null;
+  currentDrain = null;
   onDrainComplete = null;
+  liveRoomMover?.cancel();
+  stopFlagRepeat();
   if (drainPollHandle) {
     clearInterval(drainPollHandle);
     drainPollHandle = null;
@@ -379,9 +441,15 @@ export const createAdminRoutes = (
       // Fire-and-forget — a failure here self-heals on the next drain cycle
       // and must not fail the undrain itself.
       if (wasDraining && repinClient) {
-        repinClient.setInstanceDraining(false).catch((error: unknown) => {
-          logger.warn({ error }, "Failed to clear draining flag in Laravel");
-        });
+        const client = repinClient;
+        // A `true` still on its way could land after the `false`.
+        if (flagInFlight) {
+          void flagInFlight.then(() => {
+            if (!draining) void sendDrainingFlag(client, false);
+          });
+        } else {
+          void sendDrainingFlag(client, false);
+        }
       }
 
       logger.info(
@@ -414,6 +482,7 @@ export const createAdminRoutes = (
         drainOutcome: lastDrainReport?.outcome ?? null,
         roomsStillOpen: lastDrainReport?.roomsStillOpen ?? null,
         repin: repinSummary,
+        liveMoves,
         drainStartedAt: drainStartedAt ? new Date(drainStartedAt).toISOString() : null,
         rooms: roomManager.getRoomCount(),
         uptime: process.uptime(),

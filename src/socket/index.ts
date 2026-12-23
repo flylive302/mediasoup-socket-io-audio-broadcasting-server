@@ -12,7 +12,8 @@ import { ClientManager } from "@src/client/clientManager.js";
 import { GiftHandler } from "@src/domains/gift/giftHandler.js";
 import { initBalanceSync } from "@src/domains/gift/balanceSync.js";
 import { LaravelClient } from "@src/integrations/laravelClient.js";
-import { registerDrainRepinClient } from "@src/infrastructure/drain.js";
+import { registerDrainRepinClient, registerLiveRoomMover } from "@src/infrastructure/drain.js";
+import { LiveRoomMover } from "@src/infrastructure/live-room-move.js";
 import { RateLimiter } from "@src/infrastructure/rateLimiter.js";
 import { installSocketEventBudget } from "@src/infrastructure/socketEventBudget.js";
 import type { AppContext } from "@src/context.js";
@@ -48,16 +49,34 @@ import { RollingWindow } from "@src/shared/rollingWindow.js";
 // those handlers are still touching). Without this the handlers race
 // cluster teardown — transports may not close cleanly.
 
-const activeDisconnects = new Set<Promise<void>>();
+interface ActiveDisconnect {
+  /** The Room the socket was in when it closed. */
+  roomId: string | undefined;
+  /** The Seat and the user's record are settled; the presence count may still be running. */
+  left: Promise<void>;
+  done: Promise<void>;
+}
+
+const activeDisconnects = new Set<ActiveDisconnect>();
 
 export function waitForActiveDisconnects(timeoutMs: number): Promise<void> {
   if (activeDisconnects.size === 0) return Promise.resolve();
-  const drained = Promise.allSettled([...activeDisconnects]).then(() => {});
+  const drained = Promise.allSettled([...activeDisconnects].map(({ done }) => done)).then(() => {});
   const timed = new Promise<void>((resolve) => {
     const t = setTimeout(resolve, timeoutMs);
     t.unref?.();
   });
   return Promise.race([drained, timed]);
+}
+
+/** Resolves once every disconnect running now for this Room got as far as `stage`. Uncapped. */
+export async function whenDisconnectsReach(
+  stage: "left" | "done",
+  roomId: string,
+): Promise<void> {
+  await Promise.all(
+    [...activeDisconnects].flatMap((d) => (d.roomId === roomId ? [d[stage]] : [])),
+  );
 }
 
 export async function initializeSocket(
@@ -121,6 +140,21 @@ export async function initializeSocket(
   );
   roomManager.setBroadcastClosedHook((roomId) =>
     broadcastController.onRoomClosed(roomId),
+  );
+
+  registerLiveRoomMover(
+    new LiveRoomMover({
+      logger,
+      laravel: laravelClient,
+      rooms: roomManager,
+      status: statusCoalescer,
+      socketsInRoom: (roomId) =>
+        clientManager
+          .getClientsInRoom(roomId)
+          .flatMap(({ socketId }) => io.sockets.sockets.get(socketId) ?? []),
+      whenDisconnectsReach,
+      whenBroadcastIdle: (roomId) => broadcastController.whenIdle(roomId),
+    }),
   );
 
   // DM presence (connection-count, per-user, TTL'd).
@@ -273,7 +307,9 @@ export async function initializeSocket(
       // unhandledRejection; ≥5 in 30s trips index.ts's circuit breaker and
       // KILLED the surviving instance during rolls (observed in prod
       // 2026-07-21, 16:55 bom-01 and 18:12 bom-02).
-      const p = handleDisconnect(socket, reason, {
+      const roomId = clientManager.getClient(socket.id)?.roomId;
+      const left = Promise.withResolvers<void>();
+      const done = handleDisconnect(socket, reason, {
         io,
         redis,
         clientManager,
@@ -283,14 +319,19 @@ export async function initializeSocket(
         cascadeRelay: appContext.cascadeRelay,
         appContext,
         presenceService,
+        onLeft: left.resolve,
       }).catch((err) =>
         reactError(err, { socketId: socket.id, reason }, "Disconnect teardown failed", {
           level: "error",
           logger,
         }),
       );
-      activeDisconnects.add(p);
-      void p.finally(() => activeDisconnects.delete(p));
+      const active: ActiveDisconnect = { roomId, left: left.promise, done };
+      activeDisconnects.add(active);
+      void done.finally(() => {
+        left.resolve();
+        activeDisconnects.delete(active);
+      });
     });
   });
 
@@ -307,6 +348,8 @@ export interface DisconnectDeps {
   cascadeRelay: CascadeRelay | null;
   appContext: AppContext;
   presenceService: PresenceService;
+  /** See FinalizeLeaveOptions. */
+  onLeft?: () => void;
 }
 
 export async function handleDisconnect(
@@ -363,7 +406,7 @@ export async function handleDisconnect(
     // SEAT_RETENTION_GRACE_MS so a genuine death that recovers within the window
     // re-claims the same seat on rejoin. Presence/count still reconcile (the socket
     // IS gone). The ownership heartbeat sweeps the seat if the window expires.
-    await finalizeLeave(socket, appContext, roomId, { viaDisconnect: true });
+    await finalizeLeave(socket, appContext, roomId, { viaDisconnect: true, onLeft: deps.onLeft });
 
     // Disconnect-only: also drop the cross-instance socket registration.
     await userSocketRepository

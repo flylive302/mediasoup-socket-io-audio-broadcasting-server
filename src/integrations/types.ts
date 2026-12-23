@@ -151,6 +151,14 @@ export interface RepinBatchResult {
   held: number;
 }
 
+/**
+ * What Laravel did with one named Room.
+ * `moved` = it is pinned to another box now; `kept` = its pin is untouched;
+ * `unsupported` = this Laravel cannot move one Room;
+ * `failed` = no usable answer, so the pin may or may not have moved.
+ */
+export type RepinRoomAnswer = "moved" | "kept" | "unsupported" | "failed";
+
 export interface CascadeInfo {
   hosting_region: string | null;
   hosting_ip: string | null;

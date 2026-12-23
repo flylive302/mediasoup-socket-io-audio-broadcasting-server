@@ -40,7 +40,10 @@ import {
   isDraining,
   isDrained,
   getDrainReport,
+  registerDrainRepinClient,
+  registerLiveRoomMover,
   resetDrain,
+  startDrain,
 } from "@src/infrastructure/drain.js";
 import { createHealthRoutes } from "@src/infrastructure/health.js";
 
@@ -422,5 +425,76 @@ describe("Admin drain/undrain routes", () => {
 
       await app.close();
     });
+  });
+});
+
+describe("Admin routes — live Room moves", () => {
+  const flags: boolean[] = [];
+  let acknowledge: Array<() => void> = [];
+  const totals = { moved: 2, kept: 1, supported: true };
+  const mover = { busy: false, start: vi.fn(() => totals), stop: vi.fn(), cancel: vi.fn() };
+  const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+  beforeEach(() => {
+    flags.length = 0;
+    acknowledge = [];
+    vi.clearAllMocks();
+    registerDrainRepinClient({
+      setInstanceDraining: (value) => {
+        flags.push(value);
+        return new Promise((resolve) => acknowledge.push(() => resolve(true)));
+      },
+      repinRooms: async () => ({ repinned: 0, unplaced: 0, remaining: 0, held: 0 }),
+    });
+    registerLiveRoomMover(mover);
+  });
+  afterEach(() => {
+    resetDrain();
+    registerDrainRepinClient(null);
+    registerLiveRoomMover(null);
+  });
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const drain = () => startDrain(createMockRoomManager(1) as any, { affinityEnabled: () => true });
+  const undrain = (app: Awaited<ReturnType<typeof buildAdminApp>>) =>
+    app.inject({ method: "POST", url: "/admin/undrain", headers: AUTH_HEADERS });
+
+  it("GET /admin/status shows the totals while the drain runs", async () => {
+    const app = await buildAdminApp(createMockRoomManager(1));
+    const status = async () =>
+      JSON.parse(
+        (await app.inject({ method: "GET", url: "/admin/status", headers: AUTH_HEADERS })).payload,
+      );
+    expect((await status()).liveMoves).toBeNull();
+    drain();
+    acknowledge[0]!();
+    await settle();
+    expect((await status()).liveMoves).toEqual(totals);
+    await app.close();
+  });
+
+  it("undrain cancels the moves, and its flag never overtakes the one on its way", async () => {
+    const app = await buildAdminApp(createMockRoomManager(1));
+    drain();
+    await undrain(app);
+    await settle();
+    expect(mover.cancel).toHaveBeenCalled();
+    expect(flags).toEqual([true]);
+
+    acknowledge[0]!();
+    await settle();
+    expect(flags).toEqual([true, false]);
+    await app.close();
+  });
+
+  it("a next drain keeps its flag when the undrain before it was still waiting", async () => {
+    const app = await buildAdminApp(createMockRoomManager(1));
+    drain();
+    await undrain(app);
+    drain();
+    acknowledge[0]!();
+    await settle();
+    expect(flags).toEqual([true, true]);
+    await app.close();
   });
 });

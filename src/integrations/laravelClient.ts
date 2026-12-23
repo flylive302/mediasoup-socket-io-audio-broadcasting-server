@@ -9,6 +9,7 @@ import type {
   CascadeInfo,
   GiftTransaction,
   RepinBatchResult,
+  RepinRoomAnswer,
   RoomStatusUpdate,
 } from "./types.js";
 
@@ -48,6 +49,8 @@ export class LaravelClient {
     { role: string; expiresAt: number }
   >();
   private roleCachePruneTimer: ReturnType<typeof setInterval> | null = null;
+  /** Every pin-room still on its way → its Room. */
+  private readonly pinsInFlight = new Map<Promise<boolean>, string>();
 
   constructor(private readonly logger: Logger) {
     // Periodic pruner to evict stale entries (same pattern as seat.owner.ts SEAT-004)
@@ -176,7 +179,11 @@ export class LaravelClient {
     }
   }
 
-  private async post(endpoint: string, body: unknown): Promise<Response> {
+  private async post(
+    endpoint: string,
+    body: unknown,
+    timeoutMs: number = config.LARAVEL_API_TIMEOUT_MS,
+  ): Promise<Response> {
     const url = `${config.LARAVEL_API_URL}${endpoint}`;
     const metricsLabel = metricsEndpointLabel(endpoint);
     const startedAt = Date.now();
@@ -184,7 +191,7 @@ export class LaravelClient {
     const controller = new AbortController();
     const timeoutId = setTimeout(
       () => controller.abort(),
-      config.LARAVEL_API_TIMEOUT_MS,
+      timeoutMs,
     );
 
     try {
@@ -351,13 +358,58 @@ export class LaravelClient {
     }
   }
 
+  /** Ask Laravel to pin one Room to another healthy instance, live or not. Never throws. */
+  async repinRoom(roomId: string, timeoutMs: number): Promise<RepinRoomAnswer> {
+    const id = Number(roomId);
+    if (!Number.isSafeInteger(id)) return "kept";
+    try {
+      const response = await this.post(
+        "/api/v1/internal/instances/repin-rooms",
+        // An older Laravel requires `limit`, and moves one non-live Room instead.
+        { room_id: id, limit: 1 },
+        timeoutMs,
+      );
+      if (!response.ok) {
+        this.logger.warn(
+          { roomId, status: response.status },
+          "Failed to re-pin one room",
+        );
+        return "failed";
+      }
+
+      const data = (await response.json()) as Record<string, unknown>;
+      if (!("target" in data)) return "unsupported";
+      const { target } = data;
+      if (target === null) return "kept";
+      if (typeof target === "string" && target !== "" && target !== config.INSTANCE_ID) {
+        return "moved";
+      }
+      this.logger.warn({ roomId, target }, "Re-pin answered an unusable target");
+      return "failed";
+    } catch (error) {
+      this.logger.warn({ roomId, error }, "Error re-pinning one room");
+      return "failed";
+    }
+  }
+
+  /** Resolves once no pin-room of this Room is on its way. Uncapped. */
+  async whenPinsSettled(roomId: string): Promise<void> {
+    await Promise.all([...this.pinsInFlight].flatMap(([sent, id]) => (id === roomId ? [sent] : [])));
+  }
+
   /**
    * Tell Laravel this instance now owns `roomId` (won or reclaimed the CAS
    * claim) so `rooms.pinned_instance` converges on the real owner.
    * REACT: fire-and-forget, never throws —
    * a miss only means the read-time fallback stays stale until the next win.
    */
-  async assertRoomPin(roomId: string): Promise<boolean> {
+  assertRoomPin(roomId: string): Promise<boolean> {
+    const sent = this.postRoomPin(roomId).finally(() => this.pinsInFlight.delete(sent));
+    this.pinsInFlight.set(sent, roomId);
+    return sent;
+  }
+
+  private async postRoomPin(roomId: string): Promise<boolean> {
     try {
       const response = await this.post("/api/v1/internal/instances/pin-room", {
         room_id: Number(roomId),

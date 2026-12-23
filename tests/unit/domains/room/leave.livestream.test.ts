@@ -50,6 +50,7 @@ function finalizeHarness(kind: Kind, size: number, leaverId: number) {
 
   const context = {
     roomManager: {
+      isClaimReleased: () => false,
       getRoom: () => ({ kind, getTransport: () => undefined }),
       livestreamHostOf,
     },

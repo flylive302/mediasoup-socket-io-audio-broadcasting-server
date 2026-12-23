@@ -32,6 +32,8 @@ import {
   resetDrain,
   getDrainReport,
   registerDrainRepinClient,
+  registerLiveRoomMover,
+  DRAINING_FLAG_REPEAT_MS,
   REPIN_BATCH_SIZE,
   REPIN_MAX_CONSECUTIVE_FAILURES,
   type DrainRepinClient,
@@ -196,5 +198,136 @@ describe("Drain re-pin loop (aws-production/20)", () => {
       outcome: "all_rooms_closed",
       repin: null,
     });
+  });
+});
+
+describe("Drain — live Rooms move beside the batch loop", () => {
+  const nothingToRepin = [{ repinned: 0, unplaced: 0, remaining: 0 }];
+
+  function createMover() {
+    const totals = { moved: 0, kept: 0, supported: true };
+    return {
+      totals,
+      busy: false,
+      start: vi.fn(() => totals),
+      stop: vi.fn(),
+      cancel: vi.fn(),
+    };
+  }
+
+  function drainWith(
+    mover: ReturnType<typeof createMover>,
+    opts: { rooms?: number; affinity?: boolean; client?: DrainRepinClient } = {},
+  ) {
+    const client = opts.client ?? createMockRepinClient(nothingToRepin);
+    registerDrainRepinClient(client);
+    registerLiveRoomMover(mover);
+    const roomManager = createMockRoomManager(opts.rooms ?? 1);
+    startDrain(roomManager, { timeoutMs: 60_000, affinityEnabled: () => opts.affinity ?? true });
+    return { client, roomManager };
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    resetDrain();
+  });
+  afterEach(() => {
+    resetDrain();
+    registerDrainRepinClient(null);
+    registerLiveRoomMover(null);
+    vi.useRealTimers();
+  });
+
+  it("starts once Laravel has the draining flag, without waiting for the batches", async () => {
+    const mover = createMover();
+    let acknowledge!: (ok: boolean) => void;
+    const client = createMockRepinClient([{ repinned: 25, unplaced: 0, remaining: 500 }]);
+    client.setInstanceDraining = vi.fn(() => new Promise<boolean>((r) => (acknowledge = r)));
+    drainWith(mover, { client });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mover.start).not.toHaveBeenCalled();
+
+    acknowledge(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mover.start).toHaveBeenCalledOnce();
+  });
+
+  it("starts nothing when the drain was cancelled before Laravel answered", async () => {
+    const mover = createMover();
+    let acknowledge!: (ok: boolean) => void;
+    const client = createMockRepinClient(nothingToRepin);
+    client.setInstanceDraining = vi.fn(() => new Promise<boolean>((r) => (acknowledge = r)));
+    drainWith(mover, { client });
+    resetDrain();
+    acknowledge(true);
+    await vi.advanceTimersByTimeAsync(DRAINING_FLAG_REPEAT_MS * 2);
+    expect(mover.start).not.toHaveBeenCalled();
+    expect(client.setInstanceDraining).toHaveBeenCalledOnce();
+  });
+
+  it("with affinity off, moves nothing", async () => {
+    const mover = createMover();
+    drainWith(mover, { affinity: false });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(mover.start).not.toHaveBeenCalled();
+    expect(getDrainReport()).toMatchObject({ outcome: "timeout", liveMoves: null });
+  });
+
+  it("ends early once the last Room is gone, but not while its move still runs", async () => {
+    const mover = createMover();
+    const { roomManager } = drainWith(mover);
+    await vi.advanceTimersByTimeAsync(1_000);
+    mover.totals.moved = 3;
+    mover.busy = true;
+    roomManager._setRoomCount(0);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(getDrainReport()).toBeNull();
+
+    mover.busy = false;
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(getDrainReport()).toMatchObject({
+      outcome: "all_rooms_closed",
+      liveMoves: { moved: 3, kept: 0, supported: true },
+    });
+    expect(mover.stop).toHaveBeenCalledOnce();
+  });
+
+  it("the ceiling still ends a drain whose moves hang", async () => {
+    const mover = createMover();
+    mover.busy = true;
+    drainWith(mover);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(getDrainReport()).toMatchObject({ outcome: "timeout" });
+    expect(mover.stop).toHaveBeenCalled();
+    expect(mover.cancel).not.toHaveBeenCalled();
+  });
+
+  it("a cancelled drain cancels the moves", async () => {
+    const mover = createMover();
+    drainWith(mover);
+    await vi.advanceTimersByTimeAsync(1_000);
+    resetDrain();
+    expect(mover.cancel).toHaveBeenCalledOnce();
+  });
+
+  it("sends the draining flag again until the drain ends", async () => {
+    const mover = createMover();
+    const { client, roomManager } = drainWith(mover);
+    await vi.advanceTimersByTimeAsync(DRAINING_FLAG_REPEAT_MS * 2);
+    expect(vi.mocked(client.setInstanceDraining).mock.calls).toEqual([[true], [true], [true]]);
+
+    roomManager._setRoomCount(0);
+    await vi.advanceTimersByTimeAsync(DRAINING_FLAG_REPEAT_MS * 3);
+    expect(client.setInstanceDraining).toHaveBeenCalledTimes(3);
+  });
+
+  it("a flag that fails to be sent does not end the drain", async () => {
+    const client = createMockRepinClient(nothingToRepin);
+    client.setInstanceDraining = vi.fn().mockRejectedValue(new Error("down"));
+    const mover = createMover();
+    drainWith(mover, { client });
+    await vi.advanceTimersByTimeAsync(DRAINING_FLAG_REPEAT_MS);
+    expect(mover.start).toHaveBeenCalledOnce();
+    expect(client.setInstanceDraining).toHaveBeenCalledTimes(2);
   });
 });

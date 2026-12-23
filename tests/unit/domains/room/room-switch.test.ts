@@ -230,6 +230,8 @@ function world() {
     seatRepository: seats,
     roomManager: {
       state,
+      isMoved: () => false,
+      isClaimReleased: () => false,
       getRoom: (id: string) => clusters.get(id),
       getOrCreateRoom: async (id: string) => {
         if (brokenRooms.has(id)) throw new Error("worker gone");

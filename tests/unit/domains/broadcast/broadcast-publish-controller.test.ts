@@ -295,4 +295,18 @@ describe("BroadcastPublishController whenIdle", () => {
     controller.onRoomClosed("room1");
     expect(await settledAfter(controller.whenIdle(), flush)).toBe(true);
   });
+
+  it("with a Room id, waits for that Room only", async () => {
+    const { controller, flush, endStop } = await broadcastingWithSlowStops();
+    controller.onRoomClosed("room1");
+    controller.onRoomClosed("room2");
+    await flush();
+    const room1Idle = controller.whenIdle("room1");
+    expect(await settledAfter(controller.whenIdle("room3"), flush)).toBe(true);
+    expect(await settledAfter(room1Idle, flush)).toBe(false);
+
+    endStop[0]!();
+    expect(await settledAfter(room1Idle, flush)).toBe(true);
+    endStop[1]!();
+  });
 });

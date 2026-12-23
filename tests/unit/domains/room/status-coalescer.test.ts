@@ -177,3 +177,65 @@ describe("StatusCoalescer", () => {
     expect(logger.error).toHaveBeenCalled();
   });
 });
+
+describe("StatusCoalescer — a Room that moved to another box", () => {
+  /** Posts that end only when told to, in the order they were sent. */
+  function slowLaravel() {
+    const endPost: Array<() => void> = [];
+    const updateRoomStatus = vi.fn(
+      (_roomId: string, _status: RoomStatusUpdate) =>
+        new Promise<void>((resolve) => endPost.push(resolve)),
+    );
+    return { endPost, updateRoomStatus };
+  }
+
+  async function isSettled(p: Promise<void>): Promise<boolean> {
+    let settled = false;
+    void p.then(() => (settled = true));
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    return settled;
+  }
+
+  it("sends nothing for a muted Room: not what was buffered, not what comes later", async () => {
+    vi.useFakeTimers();
+    const laravel = createMockLaravel();
+    const coalescer = new StatusCoalescer(laravel, logger, WINDOW_MS);
+    coalescer.start();
+    coalescer.submit("moved", live(3));
+    coalescer.submit("other", live(1));
+
+    coalescer.mute("moved");
+    coalescer.submit("moved", live(0));
+    await coalescer.flushNow("moved", live(0));
+    await vi.advanceTimersByTimeAsync(WINDOW_MS);
+    await coalescer.stop();
+
+    expect(laravel.updateRoomStatus.mock.calls).toEqual([["other", live(1)]]);
+    vi.useRealTimers();
+  });
+
+  it("sends again after unmute", async () => {
+    const laravel = createMockLaravel();
+    const coalescer = new StatusCoalescer(laravel, logger, WINDOW_MS);
+    coalescer.mute("r1");
+    coalescer.unmute("r1");
+
+    await coalescer.flushNow("r1", live(2));
+
+    expect(laravel.updateRoomStatus).toHaveBeenCalledExactlyOnceWith("r1", live(2));
+  });
+
+  it("whenSent waits for the posts of that Room only", async () => {
+    const laravel = slowLaravel();
+    const coalescer = new StatusCoalescer(laravel as never, logger, WINDOW_MS);
+    void coalescer.flushNow("moved", live(1));
+    void coalescer.flushNow("other", live(1));
+    expect(await isSettled(coalescer.whenSent("quiet"))).toBe(true);
+
+    const sent = coalescer.whenSent("moved");
+    expect(await isSettled(sent)).toBe(false);
+    laravel.endPost[0]!();
+    expect(await isSettled(sent)).toBe(true);
+    laravel.endPost[1]!();
+  });
+});

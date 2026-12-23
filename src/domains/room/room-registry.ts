@@ -95,13 +95,16 @@ export class RoomRegistry {
     instanceId: string,
   ): Promise<ClaimResult> {
     const key = `${KEY_PREFIX}${roomId}:owner`;
-    const set = await this.redis.set(
-      key,
-      instanceId,
-      "EX",
-      OWNER_TTL_SECONDS,
-      "NX",
-    );
+    const claim = () =>
+      this.redis.set(key, instanceId, "EX", OWNER_TTL_SECONDS, "NX");
+    let set = await claim();
+    let holder = set === "OK" ? instanceId : await this.redis.get(key);
+    if (holder === null) {
+      // The holder gave the claim up between the two commands. Without a second try this
+      // box would serve the Room with no claim, and the next join would evict it.
+      set = await claim();
+      holder = set === "OK" ? instanceId : await this.redis.get(key);
+    }
 
     if (set === "OK") {
       this.logger.debug(
@@ -111,7 +114,7 @@ export class RoomRegistry {
       return { won: true, owner: instanceId };
     }
 
-    const currentOwner = (await this.redis.get(key)) ?? instanceId;
+    const currentOwner = holder ?? instanceId;
     this.logger.debug(
       { roomId, instanceId, currentOwner },
       "RoomRegistry: ownership claim lost",

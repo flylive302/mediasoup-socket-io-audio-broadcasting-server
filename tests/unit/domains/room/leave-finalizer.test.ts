@@ -38,6 +38,8 @@ interface HarnessOpts {
   // room-47 stale-socket fix: other socket ids this user holds in ROOM on this
   // instance, each with its live/dead state as the namespace reports it.
   siblingSockets?: Array<{ id: string; connected: boolean }>;
+  /** Another box may own ROOM by now. */
+  claimReleased?: () => boolean;
   /** The Room this socket is in by the time the leave runs. Default: ROOM. */
   clientRoomId?: string;
 }
@@ -49,7 +51,10 @@ function harness(members: Set<string>, opts: HarnessOpts = {}) {
         if (opts.fetchSocketsRejects) {
           throw new Error("timeout reached while waiting for fetchSockets response");
         }
-        return [...members].map((id) => ({ id }));
+        return [...members].map((id) => ({
+          id,
+          data: { user: { id: id === "sock-new-box" ? LEAVER_ID : 1 } },
+        }));
       },
       // msab-load-stability 01: presence now goes through fetchSocketsSafe,
       // which degrades to the adapter-free `.local` view on cross-node failure.
@@ -78,9 +83,11 @@ function harness(members: Set<string>, opts: HarnessOpts = {}) {
   const emit = vi.fn();
   const leaveSeat = vi.fn(async () => opts.leaveResult ?? { success: false });
   const reserveSeat = vi.fn(async () => opts.reservedIndices ?? []);
+  const reclaimSeat = vi.fn(async () => ({ reclaimed: true }));
 
   const context = {
-    roomManager: { getRoom: () => undefined },
+    io,
+    roomManager: { getRoom: () => undefined, isClaimReleased: () => opts.claimReleased?.() ?? false },
     clientManager: {
       getClient: () => client,
       clearClientRoom,
@@ -89,7 +96,7 @@ function harness(members: Set<string>, opts: HarnessOpts = {}) {
         ...(opts.siblingSockets ?? []).map((s) => s.id),
       ],
     },
-    seatRepository: { leaveSeat, reserveSeat },
+    seatRepository: { leaveSeat, reserveSeat, reclaimSeat },
     autoCloseService: { recordActivity },
     userRoomRepository: { clearUserRoom },
     presenceTracker,
@@ -129,6 +136,7 @@ function harness(members: Set<string>, opts: HarnessOpts = {}) {
     emit,
     leaveSeat,
     reserveSeat,
+    reclaimSeat,
   };
 }
 
@@ -454,5 +462,78 @@ describe("finalizeLeave — the freed Seat's mic on the user's other device", ()
       ["seat:cleared", { seatIndex: 3, userId: LEAVER_ID }],
       ["room:userLeft", { userId: LEAVER_ID }],
     ]);
+  });
+});
+
+describe("finalizeLeave — a disconnect that outlived the move of its Room", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it("touches nothing when the user is already back on the new box", async () => {
+    const { h, count } = await captureStatus(new Set(["sock-other", "sock-new-box"]), true, {
+      claimReleased: () => true,
+      reservedIndices: [3],
+    });
+    expect(count).toBeNull();
+    expect(h.reserveSeat).not.toHaveBeenCalled();
+    expect(h.leaveSeat).not.toHaveBeenCalled();
+    expect(h.clearUserRoom).not.toHaveBeenCalled();
+    expect(emittedEvents(h.emit)).toEqual([]);
+    expect(h.clearClientRoom).toHaveBeenCalledWith(LEAVER);
+  });
+
+  it("still reserves the Seat when the user is not back yet", async () => {
+    const { h } = await captureStatus(new Set(["sock-other"]), true, {
+      claimReleased: () => true,
+      reservedIndices: [3],
+    });
+    expect(h.reserveSeat).toHaveBeenCalled();
+    expect(h.clearUserRoom).toHaveBeenCalledWith(LEAVER_ID, ROOM);
+  });
+
+  it("gives the Seat back when the user returned while it was being reserved", async () => {
+    const members = new Set(["sock-other"]);
+    const h = harness(members, { claimReleased: () => true, reservedIndices: [3] });
+    h.reserveSeat.mockImplementation(async () => {
+      members.add("sock-new-box");
+      return [3];
+    });
+
+    await finalizeLeave(h.socket, h.context, ROOM, { viaDisconnect: true });
+
+    expect(h.reclaimSeat).toHaveBeenCalledWith(
+      ROOM,
+      String(LEAVER_ID),
+      expect.any(Number),
+      expect.any(Number),
+    );
+    expect(h.clearUserRoom).not.toHaveBeenCalled();
+    expect(emittedEvents(h.emit)).toEqual([]);
+  });
+
+  it("does not ask the fleet while this box still owns the Room", async () => {
+    const { h } = await captureStatus(new Set(["sock-new-box"]), true, { reservedIndices: [3] });
+    expect(h.reserveSeat).toHaveBeenCalled();
+    expect(emittedEvents(h.emit)).toContain("room:userLeft");
+  });
+});
+
+describe("finalizeLeave — onLeft", () => {
+  it("comes after the Seat, the user record and the roster events, and before the count", async () => {
+    const h = harness(new Set(["sock-other"]), { reservedIndices: [3] });
+    const order: string[] = [];
+    h.reserveSeat.mockImplementation(async () => (order.push("seat"), [3]));
+    h.clearUserRoom.mockImplementation(async () => void order.push("record"));
+    h.emit.mockImplementation((event: string) => void order.push(event));
+    vi.spyOn(h.context.presenceTracker, "reconcile").mockImplementation(async () => {
+      order.push("count");
+      return 1;
+    });
+
+    await finalizeLeave(h.socket, h.context, ROOM, {
+      viaDisconnect: true,
+      onLeft: () => order.push("left"),
+    });
+
+    expect(order).toEqual(["seat", "record", "seat:cleared", "room:userLeft", "left", "count"]);
   });
 });
