@@ -21,6 +21,8 @@ import { reactError } from "@src/shared/react-error.js";
 import { isClosedTransportError } from "@src/shared/closed-transport-error.js";
 import { refuseLivestreamAudioProduce } from "@src/domains/livestream-video/livestream-host.gate.js";
 import { refuseMicWithoutSeat } from "@src/domains/media/mic-seat.gate.js";
+import { refuseMusicWithoutRank } from "@src/domains/media/music-rank.gate.js";
+import { announceProducersClosed } from "@src/domains/media/close-user-mic.js";
 import { findOwnedConsumer } from "@src/domains/media/consumer-ownership.js";
 import type { Socket } from "socket.io";
 import type { ClientData } from "@src/client/clientManager.js";
@@ -217,7 +219,10 @@ const audioProduceHandler = createHandler(
     const notSeated = await refuseMicWithoutSeat(roomId, source, socket, context);
     if (notSeated) return notSeated;
 
-    // Both gates awaited: the transport can close meanwhile.
+    const notManager = await refuseMusicWithoutRank(roomId, source, socket, context);
+    if (notManager) return notManager;
+
+    // The gates awaited: the transport can close meanwhile.
     if (transport.closed) {
       return { success: false, error: Errors.TRANSPORT_NOT_FOUND };
     }
@@ -274,12 +279,18 @@ const audioProduceHandler = createHandler(
           "audio:produce failed — could not pipe producer to distribution routers",
         );
         producer.close();
-        if (client) {
-          client.producers.delete(source);
-          client.isSpeaker = client.producers.size > 0;
-        }
+        untrackProducer(client, source, producer.id);
         return { success: false, error: Errors.INTERNAL_ERROR };
       }
+    }
+
+    // The Seat can be lost, or a newer mic opened, while the worker was busy.
+    // ⛔ No await between this read and the announce, or the gap is open again.
+    const seatLost = await refuseMicWithoutSeat(roomId, source, socket, context);
+    const superseded = client !== undefined && client.producers.get(source) !== producer.id;
+    if (seatLost || superseded || producer.closed) {
+      abandonProducer(producer, client, source, socket, roomId, context);
+      return seatLost ?? { success: false, error: Errors.PRODUCER_NOT_FOUND };
     }
 
     // a new speaker changes the broadcast mix topology. No-op unless
@@ -540,6 +551,44 @@ const selfUnmuteHandler = createHandler(
   },
 );
 
+/** Only while the entry still names this producer: a newer one must stay tracked. */
+function untrackProducer(
+  client: ClientData | undefined,
+  source: string,
+  producerId: string,
+): void {
+  if (!client || client.producers.get(source) !== producerId) return;
+  client.producers.delete(source);
+  client.isSpeaker = client.producers.size > 0;
+}
+
+// EXECUTE — drops a producer that was registered but must not go live. The Room
+// is told although it was never announced: a joiner may already hold its id.
+function abandonProducer(
+  producer: mediasoup.types.Producer,
+  client: ClientData | undefined,
+  source: string,
+  socket: Socket,
+  roomId: string,
+  context: AppContext,
+): void {
+  const userId = socket.data.user.id;
+  untrackProducer(client, source, producer.id);
+
+  if (producer.closed) {
+    // A second audio:producerClosed is not wanted, but the mix may still hold it.
+    context.broadcastController.onSpeakerChange(roomId);
+    return;
+  }
+
+  producer.close();
+  logger.info(
+    { roomId, userId, source, producerId: producer.id },
+    "Producer closed before it went live — Seat lost or replaced by a newer one",
+  );
+  announceProducersClosed([producer.id], roomId, userId, context);
+}
+
 // REACT-stage helpers
 
 export function reactOnProducerClose(
@@ -552,10 +601,7 @@ export function reactOnProducerClose(
   context: AppContext,
 ): void {
   producer.on("transportclose", () => {
-    if (client) {
-      client.producers.delete(source);
-      client.isSpeaker = client.producers.size > 0;
-    }
+    untrackProducer(client, source, producer.id);
     if (!producer.closed) producer.close();
 
     // Tear down the reverse pipe if we opened one. Origin will then close

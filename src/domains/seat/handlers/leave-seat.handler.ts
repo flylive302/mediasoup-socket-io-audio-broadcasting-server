@@ -5,6 +5,7 @@ import { emitToRoom } from "@src/shared/room-emit.js";
 import { logger } from "@src/infrastructure/logger.js";
 import { reactError } from "@src/shared/react-error.js";
 import { dropLuckyNumberPick } from "@src/domains/lucky-number/index.js";
+import { closeUserMic } from "@src/domains/media/close-user-mic.js";
 
 export const leaveSeatHandler = createHandler(
   "seat:leave",
@@ -36,6 +37,8 @@ export const leaveSeatHandler = createHandler(
         context.cascadeRelay,
       );
     }
+
+    closeUserMic(roomId, socket.data.user.id, "seat-leave", context);
 
     // lucky-number/03: a vacated Seat can never win — drop the pick (REACT).
     void dropLuckyNumberPick(context.redis, roomId, userId);

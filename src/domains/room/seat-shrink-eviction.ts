@@ -32,6 +32,7 @@ import type { RoomMediaCluster } from "@src/domains/media/roomMediaCluster.js";
 import { broadcastToRoom } from "@src/shared/room-emit.js";
 import { logger } from "@src/infrastructure/logger.js";
 import { closeAllUserProducers } from "@src/shared/producer-cleanup.js";
+import { clientsOfUserInRoom } from "@src/domains/media/close-user-mic.js";
 import { releaseMusicPlayerForUser } from "@src/domains/audio-player/audio-player.handler.js";
 import { dropLuckyNumberPick } from "@src/domains/lucky-number/index.js";
 
@@ -60,10 +61,7 @@ export async function evictShrunkSeats(params: EvictShrunkSeatsParams): Promise<
   if (evicted.length === 0) return;
 
   for (const { seatIndex, userId } of evicted) {
-    const client = clientManager
-      .getClientsInRoom(roomId)
-      .find((c) => String(c.userId) === String(userId));
-    if (client) {
+    for (const client of clientsOfUserInRoom(clientManager, roomId, userId)) {
       closeAllUserProducers(client, userId, roomId, getRoom(roomId), {
         reason: "shrink-eviction",
       });

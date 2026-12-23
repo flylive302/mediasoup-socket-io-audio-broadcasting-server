@@ -298,6 +298,18 @@ describe("SeatRepository", () => {
       expect(result.success).toBe(true);
     });
 
+    it("hands on the id of the user the assign displaced", async () => {
+      redis.seatAssign.mockResolvedValue(
+        JSON.stringify({ success: true, seatIndex: 2, displacedUserId: "7" }),
+      );
+
+      expect(await repo.assignSeat("room1", "42", 2, 15)).toEqual({
+        success: true,
+        seatIndex: 2,
+        displacedUserId: "7",
+      });
+    });
+
     it("maps SEAT_INVALID error", async () => {
       redis.seatAssign.mockResolvedValue(
         JSON.stringify({ success: false, error: "SEAT_INVALID" }),

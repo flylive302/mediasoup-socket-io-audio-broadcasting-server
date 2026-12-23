@@ -54,6 +54,9 @@ function createMockSocket(userId = 42, joinedRooms: string[] = ["room-1"]) {
 
 const seatedRepository = { readSeatHeld: async () => "held" as const };
 
+const freeDjSlot = { get: async () => null };
+const manager = { canManageRoom: async () => true };
+
 // ─── Tests ──────────────────────────────────────────────────────────
 
 describe("reactOnProducerClose", () => {
@@ -173,6 +176,24 @@ describe("reactOnProducerClose", () => {
     expect((client as any).isSpeaker).toBe(true); // music producer still present
   });
 
+  it("keeps a newer producer tracked when an older one's transport closes", () => {
+    const client = { producers: new Map([["mic", "prod-newer"]]), isSpeaker: true };
+
+    reactOnProducerClose(
+      producer as unknown as import("mediasoup").types.Producer,
+      client as never,
+      "mic",
+      false,
+      createMockSocket(),
+      "room-1",
+      { cascadeCoordinator: null, cascadeRelay: null, broadcastController: { onSpeakerChange() {}, isBroadcasting: () => false } } as never,
+    );
+    producer._fire("transportclose");
+
+    expect(client.producers.get("mic")).toBe("prod-newer");
+    expect(client.isSpeaker).toBe(true);
+  });
+
   it("sets isSpeaker=false when no producers remain", () => {
     const client = {
       producers: new Map([["mic", "prod-1"]]),
@@ -222,6 +243,8 @@ describe("audio:produce — source registry", () => {
     };
     return {
       seatRepository: seatedRepository,
+      redis: freeDjSlot,
+      laravelClient: manager,
       roomManager: { getRoom: vi.fn().mockReturnValue(cluster) },
       clientManager: { getClient: vi.fn().mockReturnValue(client) },
       broadcastController: { onSpeakerChange: vi.fn(), isBroadcasting: () => false },
@@ -297,6 +320,8 @@ describe("audio:produce — displaced producer cleanup", () => {
     };
     return {
       seatRepository: seatedRepository,
+      redis: freeDjSlot,
+      laravelClient: manager,
       roomManager: { getRoom: vi.fn().mockReturnValue(cluster) },
       clientManager: { getClient: vi.fn().mockReturnValue(client) },
       broadcastController: { onSpeakerChange: vi.fn(), isBroadcasting: () => false },
@@ -671,7 +696,7 @@ describe("audio:produce — a mic needs a Seat", () => {
   });
 
   /** The real repository over a fake Redis, so the Seats hash itself decides. */
-  function setup(seats: Record<string, string> | Error) {
+  function setup(seats: Record<string, string> | Error, canManageRoom = async () => true) {
     const redis = {
       defineCommand: vi.fn(),
       hgetall: vi.fn(async () => {
@@ -693,6 +718,8 @@ describe("audio:produce — a mic needs a Seat", () => {
     const client = { producers: new Map<string, string>(), isSpeaker: false, userId: USER_ID };
     const context = {
       seatRepository: new SeatRepository(redis as never),
+      redis,
+      laravelClient: { canManageRoom: vi.fn(canManageRoom) },
       roomManager: { getRoom: vi.fn().mockReturnValue(cluster) },
       clientManager: { getClient: vi.fn().mockReturnValue(client) },
       broadcastController: { onSpeakerChange: vi.fn(), isBroadcasting: () => false },
@@ -800,5 +827,60 @@ describe("audio:produce — a mic needs a Seat", () => {
     expect(await produce("mic")).toEqual({ success: false, error: Errors.TRANSPORT_NOT_FOUND });
     expect(transport.produce).not.toHaveBeenCalled();
     expect(newProducerEmits()).toHaveLength(0);
+  });
+
+  it("refuses music from a plain member: nothing produced, nothing announced", async () => {
+    const { produce, transport, client } = setup({ "3": mine() }, async () => false);
+
+    expect(await produce("music")).toEqual({ success: false, error: Errors.NOT_AUTHORIZED });
+    expect(transport.produce).not.toHaveBeenCalled();
+    expect(client.producers.size).toBe(0);
+    expect(newProducerEmits()).toHaveLength(0);
+  });
+
+  it("lets an owner or admin produce music before any audioPlayer:play", async () => {
+    const { produce, client, redis } = setup({});
+
+    expect(await produce("music")).toEqual({ success: true, data: { id: "prod-1" } });
+    expect(redis.get).toHaveBeenCalledWith(`room:${ROOM}:musicPlayer`);
+    expect(client.producers.get("music")).toBe("prod-1");
+  });
+
+  it("asks nothing about rank for a mic", async () => {
+    const { produce, context } = setup({ "3": mine() }, async () => false);
+
+    expect((await produce("mic"))?.success).toBe(true);
+    expect(context.laravelClient.canManageRoom).not.toHaveBeenCalled();
+  });
+
+  it("answers TRANSPORT_NOT_FOUND when the transport closed while the rank was read", async () => {
+    const { produce, transport, context } = setup({});
+    context.laravelClient.canManageRoom.mockImplementationOnce(async () => {
+      transport.closed = true;
+      return true;
+    });
+
+    expect(await produce("music")).toEqual({ success: false, error: Errors.TRANSPORT_NOT_FOUND });
+    expect(transport.produce).not.toHaveBeenCalled();
+  });
+
+  it("keeps tracking a newer mic when an older one fails to register late", async () => {
+    const { produce, cluster, client, transport } = setup({ "3": mine() });
+    let failFirst: (err: Error) => void = () => {};
+    cluster.registerProducer.mockImplementationOnce(
+      () => new Promise((_, reject) => (failFirst = reject)),
+    );
+    const first = produce("mic");
+    await vi.waitFor(() => expect(cluster.registerProducer).toHaveBeenCalledTimes(1));
+
+    // What a Seat loss does to a mic that is still being registered.
+    client.producers.delete("mic");
+    transport.produce.mockResolvedValueOnce(createMockProducer("prod-2"));
+    await produce("mic");
+    failFirst(new Error("producer closed"));
+
+    expect(await first).toEqual({ success: false, error: Errors.INTERNAL_ERROR });
+    expect(client.producers.get("mic")).toBe("prod-2");
+    expect(client.isSpeaker).toBe(true);
   });
 });

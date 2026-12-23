@@ -6,6 +6,7 @@ vi.mock("@src/domains/lucky-number/index.js", () => ({
 }));
 
 import { finalizeLeave } from "@src/domains/room/leave-finalizer.js";
+import { reactOnProducerClose } from "@src/domains/media/media.handler.js";
 import { PresenceTracker } from "@src/domains/room/presence-tracker.js";
 import type { Server } from "socket.io";
 import type { RoomStateRepository } from "@src/domains/room/roomState.js";
@@ -341,5 +342,95 @@ describe("finalizeLeave — drops the Lucky Number pick on seat loss (lucky-numb
   it("does NOT drop the pick when the leaver held no seat", async () => {
     await captureStatus(new Set([LEAVER, "sock-other"]), false);
     expect(mockDropLuckyNumberPick).not.toHaveBeenCalled();
+  });
+});
+
+describe("finalizeLeave — the freed Seat's mic on the user's other device", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  function mic(id: string) {
+    const onTransportClose: Array<() => void> = [];
+    const producer = {
+      id,
+      closed: false,
+      appData: { userId: LEAVER_ID, source: "mic" },
+      on: (event: string, h: () => void) => void (event === "transportclose" && onTransportClose.push(h)),
+      close: vi.fn(() => {
+        producer.closed = true;
+      }),
+      dieWithTransport: () => {
+        producer.closed = true;
+        for (const h of onTransportClose) h();
+      },
+    };
+    return producer;
+  }
+
+  /** The leaver's own device, plus `otherDevice` still in the Room. */
+  async function leave(opts: HarnessOpts & { viaDisconnect?: boolean; otherDevice?: boolean }) {
+    const h = harness(new Set([LEAVER, "sock-other"]), opts);
+    const own = mic("mic-own");
+    const other = mic("mic-other");
+    const mics = opts.otherDevice ? [own, other] : [own];
+    const client = (id: string) => ({
+      userId: LEAVER_ID,
+      transports: new Map([["t-own", "producer"]]),
+      producers: new Map([["mic", id]]),
+      isSpeaker: true,
+    });
+    const clients = opts.otherDevice ? [client("mic-own"), client("mic-other")] : [client("mic-own")];
+    const transport = { closed: false, close: () => own.dieWithTransport() };
+    const room = {
+      kind: "audio",
+      getTransport: () => transport,
+      getProducer: (id: string) => mics.find((m) => m.id === id),
+      openMicsOf: () => mics.filter((m) => !m.closed),
+    };
+    Object.assign(h.context, {
+      io: { to: () => ({ emit: h.emit }) },
+      broadcastController: { onSpeakerChange: vi.fn() },
+    });
+    Object.assign(h.context.roomManager, { getRoom: () => room });
+    Object.assign(h.context.clientManager, {
+      getClient: () => clients[0],
+      getClientsInRoom: () => clients,
+    });
+    reactOnProducerClose(own as never, clients[0] as never, "mic", false, h.socket, ROOM, h.context);
+
+    await finalizeLeave(h.socket, h.context, ROOM, { viaDisconnect: opts.viaDisconnect ?? false });
+    return { own, other, otherClient: clients[1], events: h.emit.mock.calls };
+  }
+
+  const seated = { leaveResult: { success: true, seatIndex: 3, clearedSeatIndices: [3] } };
+
+  it("is closed when an explicit leave frees the Seat", async () => {
+    const { other, otherClient, events } = await leave({ ...seated, otherDevice: true });
+
+    expect(other.closed).toBe(true);
+    expect(otherClient!.producers.size).toBe(0);
+    expect(events.filter(([event]) => event === "audio:producerClosed").map(([, data]) => data)).toEqual([
+      { producerId: "mic-own", userId: LEAVER_ID },
+      { producerId: "mic-other", userId: LEAVER_ID },
+    ]);
+  });
+
+  it.each([
+    ["the Seat is only reserved", { viaDisconnect: true, reservedIndices: [3] }],
+    ["the user held no Seat", {}],
+  ])("stays open when %s", async (_name, opts) => {
+    const { other } = await leave({ ...opts, otherDevice: true });
+
+    expect(other.closed).toBe(false);
+  });
+
+  it("an ordinary leave with one device sends exactly the events it always did", async () => {
+    const { own, events } = await leave(seated);
+
+    expect(own.close).not.toHaveBeenCalled();
+    expect(events).toEqual([
+      ["audio:producerClosed", { producerId: "mic-own", userId: LEAVER_ID }],
+      ["seat:cleared", { seatIndex: 3, userId: LEAVER_ID }],
+      ["room:userLeft", { userId: LEAVER_ID }],
+    ]);
   });
 });

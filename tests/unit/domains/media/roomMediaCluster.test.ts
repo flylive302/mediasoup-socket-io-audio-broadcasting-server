@@ -170,7 +170,7 @@ describe("RoomMediaCluster", () => {
       await cluster.initialize();
       await cluster.createWebRtcTransport(false); // creates distribution router
 
-      const producer = { id: "prod-1", on: vi.fn() };
+      const producer = { id: "prod-1", on: vi.fn(), observer: { on: vi.fn() } };
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       await cluster.registerProducer(producer as any);
 
@@ -198,7 +198,7 @@ describe("RoomMediaCluster", () => {
       await cluster.initialize();
       await cluster.createWebRtcTransport(false);
 
-      const producer = { id: "prod-1", on: vi.fn() };
+      const producer = { id: "prod-1", on: vi.fn(), observer: { on: vi.fn() } };
       await expect(
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         cluster.registerProducer(producer as any),
@@ -220,7 +220,7 @@ describe("RoomMediaCluster", () => {
       await cluster.initialize();
 
       // Register a producer BEFORE any distribution router exists
-      const producer = { id: "prod-1", on: vi.fn() };
+      const producer = { id: "prod-1", on: vi.fn(), observer: { on: vi.fn() } };
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       await cluster.registerProducer(producer as any);
 
@@ -258,7 +258,7 @@ describe("RoomMediaCluster", () => {
       await cluster.initialize();
       const transport = await cluster.createWebRtcTransport(false);
 
-      const producer = { id: "prod-1", on: vi.fn() };
+      const producer = { id: "prod-1", on: vi.fn(), observer: { on: vi.fn() } };
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       await cluster.registerProducer(producer as any);
 

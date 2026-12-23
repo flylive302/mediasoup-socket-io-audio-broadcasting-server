@@ -121,10 +121,12 @@ export const ASSIGN_SEAT_SCRIPT = `
   -- Remove anyone currently on that seat (a DIFFERENT user) + clean their
   -- reverse index. (If it's the same user being assigned to their own seat the
   -- entry is just re-written below.)
+  local displacedUserId = nil
   local displaced = redis.call('HGET', seatsKey, tostring(seatIndex))
   if displaced then
     local dok, ddata = pcall(cjson.decode, displaced)
     if dok and tostring(ddata.userId) ~= tostring(userId) then
+      displacedUserId = tostring(ddata.userId)
       redis.call('DEL', roomPrefix .. ddata.userId)
     end
     redis.call('HDEL', seatsKey, tostring(seatIndex))
@@ -157,6 +159,7 @@ export const ASSIGN_SEAT_SCRIPT = `
 
   local resp = {success = true, seatIndex = seatIndex}
   if #cleared > 0 then resp.clearedSeatIndices = cleared end
+  if displacedUserId then resp.displacedUserId = displacedUserId end
   return cjson.encode(resp)
 `;
 

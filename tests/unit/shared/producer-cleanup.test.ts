@@ -4,7 +4,7 @@ vi.mock("@src/infrastructure/logger.js", () => ({
   logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
 
-import { closeAllUserProducers } from "@src/shared/producer-cleanup.js";
+import { closeAllUserProducers, closeTrackedProducer } from "@src/shared/producer-cleanup.js";
 import { logger } from "@src/infrastructure/logger.js";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -108,5 +108,40 @@ describe("closeAllUserProducers", () => {
       expect.stringContaining("F-45"),
     );
     expect(c.producers.size).toBe(0);
+  });
+});
+
+describe("closeTrackedProducer", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it("closes only the named source and answers its id", () => {
+    const mic = audioProducer("mic-1");
+    const music = audioProducer("music-1");
+    const c = client({ mic: "mic-1", music: "music-1" });
+
+    expect(closeTrackedProducer(c, "mic", USER, ROOM, room([mic, music]))).toBe("mic-1");
+
+    expect(mic.close).toHaveBeenCalledOnce();
+    expect(music.close).not.toHaveBeenCalled();
+    expect([...c.producers.keys()]).toEqual(["music"]);
+    expect(c.isSpeaker).toBe(true);
+  });
+
+  it("answers null when there is nothing of the user's to close", () => {
+    const foreign = audioProducer("mic-1", 99);
+
+    expect(closeTrackedProducer(client(), "mic", USER, ROOM, room([]))).toBeNull();
+    expect(
+      closeTrackedProducer(client({ mic: "mic-1" }), "mic", USER, ROOM, room([foreign])),
+    ).toBeNull();
+    expect(foreign.close).not.toHaveBeenCalled();
+  });
+
+  it("matches an owner id held as a string", () => {
+    const mic = audioProducer("mic-1", "7" as AnyMock);
+
+    expect(closeTrackedProducer(client({ mic: "mic-1" }), "mic", USER, ROOM, room([mic]))).toBe(
+      "mic-1",
+    );
   });
 });

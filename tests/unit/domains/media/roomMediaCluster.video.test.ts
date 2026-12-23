@@ -212,6 +212,75 @@ describe("RoomMediaCluster.registerVideoProducer", () => {
   });
 });
 
+describe("RoomMediaCluster — audio source producers", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  // As in mediasoup: a dead transport fires `transportclose` and then the
+  // observer's `close`; a bare close() fires only the observer's.
+  function audioProducer(id: string, appData: object = {}) {
+    const producer = { ...mockVideoProducer(id), kind: "audio", appData };
+    const dieWithTransport = () => {
+      producer.closed = true;
+      for (const [event, handler] of producer.on.mock.calls) {
+        if (event === "transportclose") handler();
+      }
+      producer.fireClose();
+    };
+    return Object.assign(producer, { dieWithTransport });
+  }
+
+  async function clusterWith(producers: ReturnType<typeof audioProducer>[]) {
+    const { cluster, source } = setup();
+    await cluster.initialize();
+    source.getProducer.mockImplementation((id: string) => producers.find((p) => p.id === id));
+    for (const p of producers) await cluster.registerProducer(p as AnyMock);
+    return { cluster, source };
+  }
+
+  const pipedIds = (source: AnyMock) =>
+    source.router.pipeToRouter.mock.calls.map(([arg]: [{ producerId: string }]) => arg.producerId);
+
+  it.each([
+    ["producer.close()", (p: ReturnType<typeof audioProducer>) => p.close()],
+    ["its transport closing", (p: ReturnType<typeof audioProducer>) => p.dieWithTransport()],
+  ])("forgets a producer ended by %s, so a later distribution router pipes only live ones", async (_name, end) => {
+    const [dead, live] = [audioProducer("a-dead"), audioProducer("a-live")];
+    const { cluster, source } = await clusterWith([dead, live]);
+
+    end(dead);
+    await cluster.createWebRtcTransport(false);
+
+    expect(pipedIds(source)).toEqual(["a-live"]);
+  });
+
+  it("never tracks a producer that was closed before it was registered", async () => {
+    const dead = audioProducer("a-dead");
+    dead.close();
+    const { cluster, source } = await clusterWith([dead]);
+
+    await cluster.createWebRtcTransport(false);
+
+    expect(pipedIds(source)).toEqual([]);
+  });
+
+  it("lists a user's own open mics: no music, no other user, nothing piped in", async () => {
+    const mine = audioProducer("mine", { userId: 7, source: "mic" });
+    const closed = audioProducer("closed", { userId: 7, source: "mic" });
+    const { cluster } = await clusterWith([
+      mine,
+      closed,
+      audioProducer("music", { userId: 7, source: "music" }),
+      audioProducer("other", { userId: 8, source: "mic" }),
+      audioProducer("reverse-piped", { userId: 7, source: "mic", viaReversePipe: true }),
+      audioProducer("forward-piped"),
+    ]);
+    closed.close();
+
+    expect(cluster.openMicsOf(7)).toEqual([mine]);
+    expect(cluster.openMicsOf(9)).toEqual([]);
+  });
+});
+
 describe("RoomMediaCluster — one tracked video producer per user", () => {
   beforeEach(() => vi.clearAllMocks());
 
