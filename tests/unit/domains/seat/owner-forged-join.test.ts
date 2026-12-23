@@ -93,6 +93,7 @@ function makeContext() {
     roomRegistry: null,
     autoCloseService: { recordActivity: vi.fn().mockResolvedValue(undefined) },
     userRoomRepository: { setUserRoom: vi.fn().mockResolvedValue(undefined) },
+    userSocketRepository: { getSocketIds: vi.fn().mockResolvedValue([]) },
     laravelClient: {
       updateRoomStatus: vi.fn().mockResolvedValue(undefined),
       assertRoomPin: vi.fn().mockResolvedValue(true),

@@ -46,10 +46,23 @@ export interface EjectRoomMemberDeps {
   livestreamHostOf?: ((roomId: string) => string | null) | undefined;
 }
 
+/** A socket of this instance or, through the Redis adapter, of another one. */
+export interface EjectTarget {
+  readonly id: string;
+  readonly rooms: ReadonlySet<string>;
+  leave(roomId: string): unknown;
+}
+
+/**
+ * `knownSockets`: the user's sockets in this Room, when the caller already has them.
+ * It saves the lookup of every member of the Room. A kick has to look them up. The
+ * record `user:{id}:room` is then left alone: it already names the user's new Room.
+ */
 export async function ejectRoomMember(
   deps: EjectRoomMemberDeps,
   roomId: string,
   targetUserId: number,
+  knownSockets?: readonly EjectTarget[],
 ): Promise<void> {
   const {
     io,
@@ -85,16 +98,23 @@ export async function ejectRoomMember(
   // (cross-node safe via fetchSockets()). The client also self-ejects on
   // receiving room.member_removed (leaveRoom + navigate away); this is the
   // server-side guarantee that holds even if the client ignores it.
-  const targetSockets = (await fetchSocketsSafe(io, roomId, logger)).filter(
-    (socket) => String(socket.data?.user?.id) === targetUserIdStr,
-  );
+  const targetSockets: readonly EjectTarget[] =
+    knownSockets ??
+    (await fetchSocketsSafe(io, roomId, logger)).filter(
+      (socket) => String(socket.data?.user?.id) === targetUserIdStr,
+    );
 
-  let locallyEjected = 0;
+  let ejected = 0;
   for (const targetSocket of targetSockets) {
+    const localClient = clientManager.getClient(targetSocket.id);
+    // The awaits above took time: this socket may have moved to another Room.
+    const isStillHere = localClient?.roomId === roomId;
+    // A kick counts this instance's sockets only. `knownSockets` can name those of
+    // other instances, and nobody else will count them.
+    if (knownSockets ? targetSocket.rooms.has(roomId) : isStillHere) ejected++;
     targetSocket.leave(roomId);
 
-    const localClient = clientManager.getClient(targetSocket.id);
-    if (localClient) {
+    if (localClient && isStillHere) {
       // close EVERY producer (mic + music) this ejected
       // user holds BEFORE clearClientRoom wipes the tracking map — otherwise
       // the underlying mediasoup producers keep flowing to the room after
@@ -105,7 +125,6 @@ export async function ejectRoomMember(
         });
       }
       clientManager.clearClientRoom(targetSocket.id);
-      locallyEjected++;
     }
   }
 
@@ -123,11 +142,8 @@ export async function ejectRoomMember(
 
   // 3. Update room state + Laravel status (coalesced) + clear cached room membership.
   const [newCount] = await Promise.all([
-    roomStateRepo.adjustParticipantCount(
-      roomId,
-      locallyEjected > 0 ? -locallyEjected : 0,
-    ),
-    userRoomRepository.clearUserRoom(targetUserId),
+    roomStateRepo.adjustParticipantCount(roomId, ejected > 0 ? -ejected : 0),
+    knownSockets ? undefined : userRoomRepository.clearUserRoom(targetUserId, roomId),
   ]);
 
   if (newCount !== null) {
@@ -154,7 +170,7 @@ export async function ejectRoomMember(
   }
 
   logger.info(
-    { roomId, targetUserId, locallyEjected },
-    "User ejected from room via block fanout",
+    { roomId, targetUserId, locallyEjected: ejected },
+    knownSockets ? "User left the Room for another one" : "User ejected from room via block fanout",
   );
 }

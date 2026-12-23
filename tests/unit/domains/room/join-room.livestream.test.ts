@@ -142,6 +142,7 @@ function world(kind: "audio" | "livestream" | undefined, size: number) {
     roomRegistry: null,
     autoCloseService: { recordActivity: vi.fn().mockResolvedValue(undefined) },
     userRoomRepository: { setUserRoom: vi.fn().mockResolvedValue(undefined) },
+    userSocketRepository: { getSocketIds: vi.fn().mockResolvedValue([]) },
     laravelClient: {
       updateRoomStatus: vi.fn().mockResolvedValue(undefined),
       assertRoomPin: vi.fn().mockResolvedValue(true),
@@ -199,6 +200,8 @@ describe("room:join in a Livestream Room — join cost stays flat", () => {
       expect(roomUserJoinedEmits()).toHaveLength(0);
       expect(context.laravelClient.getMemberRole).not.toHaveBeenCalled();
       expect(ack.participants).toEqual([]);
+      // The user's other sockets: one read, whatever the size of the Room.
+      expect(context.userSocketRepository.getSocketIds).toHaveBeenCalledTimes(1);
     },
   );
 

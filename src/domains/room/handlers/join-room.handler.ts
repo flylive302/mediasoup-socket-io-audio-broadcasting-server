@@ -9,7 +9,13 @@ import { reactError } from "@src/shared/react-error.js";
 import { emitToRoom } from "@src/shared/room-emit.js";
 import { getMusicPlayerState } from "@src/domains/audio-player/index.js";
 import { ActiveAppSlidesRepository } from "@src/domains/slide/index.js";
+import {
+  leaveOtherRooms,
+  runNewestJoin,
+  undoAbandonedJoin,
+} from "@src/domains/room/leave-other-rooms.js";
 import { performRoomLeave } from "@src/domains/room/room-leave.js";
+import { runRoomOp, setEnteredBy, type RoomOp } from "@src/domains/room/room-op-queue.js";
 import { fetchSocketsSafe } from "@src/shared/fetch-sockets-safe.js";
 import { RoomBlockRepository } from "@src/domains/room/room-block.repository.js";
 import { Errors } from "@src/shared/errors.js";
@@ -64,6 +70,11 @@ async function getJoinBlockStatus(
  * the generic INTERNAL_ERROR + Sentry exception.
  */
 export class RoomHandoverError extends Error {}
+
+/** Call after every await that comes before a write for this socket. */
+function assertNotAbandoned(op: RoomOp): void {
+  if (op.abandoned) throw new Error("room:join abandoned");
+}
 
 /**
  * Resolve the local mediasoup cluster that will serve this join — origin (CAS
@@ -231,6 +242,7 @@ async function processJoin(
   payload: JoinPayload,
   socket: Socket,
   context: AppContext,
+  op: RoomOp,
 ) {
   const { roomId } = payload;
   const requestedSeatCount = payload.seatCount ?? config.DEFAULT_SEAT_COUNT;
@@ -282,6 +294,7 @@ async function processJoin(
   // without an explicit room:leave), tear that prior room down first —
   // otherwise the user stays a ghost member: still in the old Socket.IO room,
   // still holding its seat, its participant count never decremented.
+  assertNotAbandoned(op);
   const userId = socket.data.user.id;
   const priorRoomId = clientManager.getClient(socket.id)?.roomId;
   if (priorRoomId && priorRoomId !== roomId) {
@@ -290,8 +303,10 @@ async function processJoin(
       "Room switch detected — leaving prior room before join",
     );
     await performRoomLeave(socket, context, priorRoomId);
+    assertNotAbandoned(op);
   }
 
+  setEnteredBy(socket, op);
   clientManager.setClientRoom(socket.id, roomId);
 
   // re-claim a seat RESERVED through the reconnect grace
@@ -562,6 +577,7 @@ async function processJoin(
     }
   }
 
+  assertNotAbandoned(op);
   socket.join(roomId);
 
   // Parallel Redis operations (safe — these use different Redis keys)
@@ -698,6 +714,10 @@ function afterJoin(
   // the first tap is not judged `cold`. Fire-and-forget; no-op when off.
   void ensureWarm(socket.data.user.id);
 
+  void leaveOtherRooms(socket, roomId, context).catch((err) =>
+    reactError(err, { roomId, userId: result.userId }, "Leaving the user's other Rooms failed"),
+  );
+
   const u = socket.data.user;
   // A Livestream Viewer gets no roster (the count arrives on a timer), and the
   // role lookup would cost one Laravel call per Viewer for a badge no one sees.
@@ -773,74 +793,105 @@ function afterJoin(
 export const joinRoomHandler = createHandler(
   "room:join",
   joinRoomSchema,
-  async (payload, socket, context): Promise<HandlerResult> => {
-    // GATE
-    const userId = socket.data.user.id;
-    const blockStatus = await getJoinBlockStatus(
-      payload.roomId,
-      userId,
-      context,
-    );
-    if (blockStatus.blocked) {
-      logger.info(
-        { roomId: payload.roomId, userId, ...blockStatus },
-        "room:join rejected — user blocked (Redis mirror)",
-      );
-      return {
-        success: false,
-        error: Errors.ROOM_BLOCKED,
-        permanent: blockStatus.permanent,
-        remaining_seconds: blockStatus.remainingSeconds,
-      } as HandlerResult;
-    }
-
-    // EXECUTE
-    let result: Awaited<ReturnType<typeof processJoin>>;
-    try {
-      result = await processJoin(payload, socket, context);
-    } catch (err) {
-      // transient owner hand-over — not an internal error.
-      // A machine-readable code lets the client retry once; the owner's next
-      // heartbeat asserts the pin so the retry lands on the right instance.
-      if (err instanceof RoomHandoverError) {
-        logger.warn(
-          { roomId: payload.roomId, userId, err: err.message },
-          "room:join deferred — room owner hand-over in progress",
-        );
-        return { success: false, error: Errors.ROOM_HANDOVER } as HandlerResult;
-      }
-      throw err;
-    }
-
-    // REACT
-    afterJoin(result, payload, socket, context);
-
-    // Return flat — frontend reads response.rtpCapabilities directly
-    return {
-      success: true,
-      rtpCapabilities: result.rtpCapabilities,
-      participants: result.participants,
-      seats: result.seats,
-      lockedSeats: result.lockedSeats,
-      existingProducers: result.existingProducers,
-      musicPlayer: result.musicPlayer,
-      activeAppSlides: result.activeAppSlides,
-      // FE hides the start button when the game is off.
-      luckyNumberEnabled: config.LUCKY_NUMBER_ENABLED,
-      // null unless a round is live right now.
-      luckyNumber: result.luckyNumber,
-      // FE hides every video entry point when false.
-      videoPlayerEnabled: config.VIDEO_PLAYER_ENABLED,
-      // null unless a Room Video is live right now.
-      videoPlayer: result.videoPlayer,
-      // this server's clock (epoch ms) at reply time — the
-      // late joiner's first clock-offset sample. The Snapshot's own `serverTs` is
-      // the last write (up to a heartbeat old while playing, arbitrary when
-      // paused), so it cannot anchor the offset; without this a phone whose clock
-      // is off would land on the wrong second. Flag-gated like the rest.
-      ...(config.VIDEO_PLAYER_ENABLED && { serverNow: Date.now() }),
-      // Livestream Rooms only: kind, viewerCount, host. An Audio Room's ack gains no key.
-      ...result.livestream,
-    } as HandlerResult;
-  },
+  (payload, socket, context): Promise<HandlerResult> =>
+    runRoomOp(socket, (op) => joinRoom(payload, socket, context, op)),
 );
+
+async function joinRoom(
+  payload: JoinPayload,
+  socket: Socket,
+  context: AppContext,
+  op: RoomOp,
+): Promise<HandlerResult> {
+  // GATE
+  const userId = socket.data.user.id;
+  const blockStatus = await getJoinBlockStatus(
+    payload.roomId,
+    userId,
+    context,
+  );
+  if (blockStatus.blocked) {
+    logger.info(
+      { roomId: payload.roomId, userId, ...blockStatus },
+      "room:join rejected — user blocked (Redis mirror)",
+    );
+    return {
+      success: false,
+      error: Errors.ROOM_BLOCKED,
+      permanent: blockStatus.permanent,
+      remaining_seconds: blockStatus.remainingSeconds,
+    } as HandlerResult;
+  }
+
+  if (op.abandoned) return abandonJoin(payload.roomId, socket, context, op);
+
+  // EXECUTE
+  let result: Awaited<ReturnType<typeof processJoin>>;
+  try {
+    result = await runNewestJoin(socket, payload.roomId, op, () =>
+      processJoin(payload, socket, context, op),
+    );
+  } catch (err) {
+    if (op.abandoned) return abandonJoin(payload.roomId, socket, context, op, err);
+    // transient owner hand-over — not an internal error.
+    // A machine-readable code lets the client retry once; the owner's next
+    // heartbeat asserts the pin so the retry lands on the right instance.
+    if (err instanceof RoomHandoverError) {
+      logger.warn(
+        { roomId: payload.roomId, userId, err: err.message },
+        "room:join deferred — room owner hand-over in progress",
+      );
+      return { success: false, error: Errors.ROOM_HANDOVER } as HandlerResult;
+    }
+    throw err;
+  }
+  // It got in just before it was abandoned, and is about to be taken out again:
+  // announcing it now would leave a ghost on everyone's roster.
+  if (op.abandoned) return abandonJoin(payload.roomId, socket, context, op);
+
+  // REACT
+  afterJoin(result, payload, socket, context);
+
+  // Return flat — frontend reads response.rtpCapabilities directly
+  return {
+    success: true,
+    rtpCapabilities: result.rtpCapabilities,
+    participants: result.participants,
+    seats: result.seats,
+    lockedSeats: result.lockedSeats,
+    existingProducers: result.existingProducers,
+    musicPlayer: result.musicPlayer,
+    activeAppSlides: result.activeAppSlides,
+    // FE hides the start button when the game is off.
+    luckyNumberEnabled: config.LUCKY_NUMBER_ENABLED,
+    // null unless a round is live right now.
+    luckyNumber: result.luckyNumber,
+    // FE hides every video entry point when false.
+    videoPlayerEnabled: config.VIDEO_PLAYER_ENABLED,
+    // null unless a Room Video is live right now.
+    videoPlayer: result.videoPlayer,
+    // this server's clock (epoch ms) at reply time — the
+    // late joiner's first clock-offset sample. The Snapshot's own `serverTs` is
+    // the last write (up to a heartbeat old while playing, arbitrary when
+    // paused), so it cannot anchor the offset; without this a phone whose clock
+    // is off would land on the wrong second. Flag-gated like the rest.
+    ...(config.VIDEO_PLAYER_ENABLED && { serverNow: Date.now() }),
+    // Livestream Rooms only: kind, viewerCount, host. An Audio Room's ack gains no key.
+    ...result.livestream,
+  } as HandlerResult;
+}
+
+function abandonJoin(
+  roomId: string,
+  socket: Socket,
+  context: AppContext,
+  op: RoomOp,
+  err?: unknown,
+): HandlerResult {
+  const userId: number = socket.data.user.id;
+  logger.info({ roomId, userId, socketId: socket.id, err }, "room:join abandoned");
+  void undoAbandonedJoin(socket, roomId, op, context).catch((undoErr) =>
+    reactError(undoErr, { roomId, userId }, "Undoing an abandoned join failed"),
+  );
+  return { success: false, error: Errors.NOT_IN_ROOM };
+}

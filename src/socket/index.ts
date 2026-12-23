@@ -28,6 +28,7 @@ import { StatusCoalescer } from "@src/domains/room/status-coalescer.js";
 import { RoomModeService } from "@src/domains/room/mode/room-mode.service.js";
 import { createBroadcastController } from "@src/domains/broadcast/index.js";
 import { finalizeLeave } from "@src/domains/room/leave-finalizer.js";
+import { closeRoomOps } from "@src/domains/room/room-op-queue.js";
 import { PresenceService } from "@src/domains/presence/index.js";
 
 import {
@@ -277,7 +278,6 @@ export async function initializeSocket(
         redis,
         clientManager,
         userSocketRepository,
-        userRoomRepository,
         roomManager,
         logger,
         cascadeRelay: appContext.cascadeRelay,
@@ -297,12 +297,11 @@ export async function initializeSocket(
   return appContext;
 }
 
-interface DisconnectDeps {
+export interface DisconnectDeps {
   io: Server;
   redis: Redis;
   clientManager: ClientManager;
   userSocketRepository: UserSocketRepository;
-  userRoomRepository: UserRoomRepository;
   roomManager: RoomManager;
   logger: typeof logger;
   cascadeRelay: CascadeRelay | null;
@@ -310,12 +309,12 @@ interface DisconnectDeps {
   presenceService: PresenceService;
 }
 
-async function handleDisconnect(
+export async function handleDisconnect(
   socket: Parameters<Parameters<Server["on"]>[1]>[0],
   reason: string,
   deps: DisconnectDeps,
 ): Promise<void> {
-  const { clientManager, userSocketRepository, userRoomRepository, logger: log, appContext, presenceService } = deps;
+  const { clientManager, userSocketRepository, logger: log, appContext, presenceService } = deps;
 
   // giftSendCount: lets a "ping timeout" be tied to a gift combo in CloudWatch.
   // giftsLast60s/inboundMsgsPerSec add a
@@ -344,6 +343,9 @@ async function handleDisconnect(
   if (client?.userId) {
     void presenceService.onDisconnect(client.userId);
   }
+  // A join still running on this socket would otherwise write its Room after the
+  // teardown below, with no disconnect left to undo it.
+  await closeRoomOps(socket);
   // Capture the room BEFORE finalizeLeave (which clears client.roomId) so the
   // lifecycle-hook context below still carries it.
   const disconnectRoomId = client?.roomId ?? null;
@@ -370,11 +372,9 @@ async function handleDisconnect(
         reactError(err, { socketId: socket.id }, "unregisterSocket on disconnect failed", { level: "error", logger: log }),
       );
   } else if (client?.userId) {
-    // No room but has userId — just clean up socket registration
-    await Promise.allSettled([
-      userSocketRepository.unregisterSocket(client.userId, socket.id),
-      userRoomRepository.clearUserRoom(client.userId),
-    ]);
+    // `user:{id}:room` is not ours to clear: with no Room here, it names the Room of
+    // another connection of this user.
+    await userSocketRepository.unregisterSocket(client.userId, socket.id);
   }
 
   const lifecycleHooks = getLifecycleHooks();

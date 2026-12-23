@@ -123,6 +123,9 @@ function createMockContext(remoteSockets: unknown[] = []) {
     userRoomRepository: {
       setUserRoom: vi.fn().mockResolvedValue(undefined),
     },
+    userSocketRepository: {
+      getSocketIds: vi.fn().mockResolvedValue([]),
+    },
     laravelClient: {
       updateRoomStatus: vi.fn().mockResolvedValue(undefined),
       assertRoomPin: vi.fn().mockResolvedValue(true),
@@ -225,6 +228,27 @@ describe("joinRoomHandler", () => {
       const cb = vi.fn();
 
       await handler({ roomId: "room-1", ownerId: 999 }, cb);
+
+      expect(cb).toHaveBeenCalledWith(expect.objectContaining({ success: true }));
+    });
+  });
+
+  describe("the user's other sockets", () => {
+    it("the ack never waits for that lookup", async () => {
+      context.userSocketRepository.getSocketIds.mockReturnValue(new Promise(() => {}));
+      const cb = vi.fn();
+
+      await handler({ roomId: "room-1" }, cb);
+
+      expect(cb).toHaveBeenCalledWith(expect.objectContaining({ success: true }));
+      expect(context.userSocketRepository.getSocketIds).toHaveBeenCalledWith(42);
+    });
+
+    it("a failed lookup never fails the join", async () => {
+      context.userSocketRepository.getSocketIds.mockRejectedValue(new Error("Command timed out"));
+      const cb = vi.fn();
+
+      await handler({ roomId: "room-1" }, cb);
 
       expect(cb).toHaveBeenCalledWith(expect.objectContaining({ success: true }));
     });
