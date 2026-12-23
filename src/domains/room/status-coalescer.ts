@@ -20,10 +20,24 @@ import type { Logger } from "pino";
 import type { LaravelClient } from "@src/integrations/laravelClient.js";
 import type { RoomStatusUpdate } from "@src/integrations/types.js";
 
+export function endedStatus(): RoomStatusUpdate {
+  return {
+    is_live: false,
+    participant_count: 0,
+    ended_at: new Date().toISOString(),
+    hosting_region: null,
+    hosting_ip: null,
+    hosting_port: null,
+  };
+}
+
 export class StatusCoalescer {
   /** roomId → latest pending status update (last write wins within a window). */
   private readonly pending = new Map<string, RoomStatusUpdate>();
-  private readonly sending = new Set<Promise<void>>();
+  /** Every post still on its way → its Room. */
+  private readonly sending = new Map<Promise<void>, string>();
+  /** Rooms another box serves now: a status from this one would overwrite the new owner's. */
+  private readonly muted = new Set<string>();
   private timer: NodeJS.Timeout | null = null;
 
   constructor(
@@ -41,6 +55,7 @@ export class StatusCoalescer {
   }
 
   submit(roomId: string, status: RoomStatusUpdate): void {
+    if (this.muted.has(roomId)) return;
     this.pending.set(roomId, status);
   }
 
@@ -51,8 +66,32 @@ export class StatusCoalescer {
    * a closed Room on the next window tick.
    */
   async flushNow(roomId: string, status: RoomStatusUpdate): Promise<void> {
+    if (this.muted.has(roomId)) return;
     this.pending.delete(roomId);
     await this.send(roomId, status);
+  }
+
+  /** Drop what is buffered for a Room and everything submitted until `unmute`. */
+  mute(roomId: string): void {
+    this.muted.add(roomId);
+    this.pending.delete(roomId);
+  }
+
+  unmute(roomId: string): void {
+    this.muted.delete(roomId);
+  }
+
+  /**
+   * The one post that goes past a mute, for a Room this box gave away. Only when no box
+   * owns it: it would end a Room that is live somewhere else.
+   */
+  postEnded(roomId: string): Promise<void> {
+    return this.send(roomId, endedStatus());
+  }
+
+  /** Resolves once no post of this Room is on its way. Uncapped. */
+  async whenSent(roomId: string): Promise<void> {
+    await Promise.all([...this.sending].flatMap(([sent, id]) => (id === roomId ? [sent] : [])));
   }
 
   /** Number of Rooms with a buffered, unsent status (crash-shutdown drop accounting). */
@@ -76,7 +115,7 @@ export class StatusCoalescer {
 
   private send(roomId: string, status: RoomStatusUpdate): Promise<void> {
     const sending = this.post(roomId, status).finally(() => this.sending.delete(sending));
-    this.sending.add(sending);
+    this.sending.set(sending, roomId);
     return sending;
   }
 
@@ -99,7 +138,7 @@ export class StatusCoalescer {
       this.timer = null;
     }
     await this.flushAll();
-    while (this.sending.size > 0) await Promise.all(this.sending);
+    while (this.sending.size > 0) await Promise.all(this.sending.keys());
     this.logger.info("Status coalescer stopped");
   }
 }

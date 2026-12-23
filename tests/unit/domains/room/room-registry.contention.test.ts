@@ -129,3 +129,20 @@ describe("RoomRegistry — ownership under contention (aws-production/19)", () =
     expect(await registry.isOwner(ROOM, "instance-B")).toBe(true);
   });
 });
+
+describe("RoomRegistry — a claim released while another box asks for it", () => {
+  it("wins the claim instead of naming itself owner of a key nobody holds", async () => {
+    const redis = createCasMockRedis();
+    const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
+    const registry = new RoomRegistry(redis as never, logger as never);
+    await registry.claimOwnership("r1", "old-box");
+    // The old box gives the claim up between this box's SET NX and its GET.
+    redis.get.mockImplementationOnce(async (key: string) => {
+      await redis.del(key);
+      return null;
+    });
+
+    expect(await registry.claimOwnership("r1", "new-box")).toEqual({ won: true, owner: "new-box" });
+    expect(await registry.getOwner("r1")).toBe("new-box");
+  });
+});

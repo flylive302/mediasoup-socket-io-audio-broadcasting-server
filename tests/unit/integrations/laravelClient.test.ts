@@ -566,3 +566,98 @@ describe("LaravelClient — getGoLiveVerdict", () => {
     });
   });
 });
+
+describe("LaravelClient — repinRoom", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  const answering = (status: number, body: unknown) => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse(status, body));
+    vi.stubGlobal("fetch", fetchMock);
+    return fetchMock;
+  };
+
+  it("names the Room, and sends limit 1 beside it for an older backend", async () => {
+    const fetchMock = answering(200, { success: true, room_id: 42, target: "i-other" });
+    const client = new LaravelClient(createLogger());
+
+    await client.repinRoom("42", 1_000);
+
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe("http://laravel.test/api/v1/internal/instances/repin-rooms");
+    expect(JSON.parse(String(init.body))).toEqual({ room_id: 42, limit: 1 });
+  });
+
+  it.each([
+    ["a target", 200, { success: true, room_id: 42, target: "i-other" }, "moved"],
+    ["target null", 200, { success: true, room_id: 42, target: null }, "kept"],
+    ["no target key (older backend)", 200, { repinned: 1, unplaced: 0, remaining: 3, held: 2 }, "unsupported"],
+    ["this box as the target", 200, { success: true, room_id: 42, target: "i-test-box-1" }, "failed"],
+    ["a target that is no id", 200, { success: true, room_id: 42, target: 7 }, "failed"],
+    ["a server error", 500, { message: "boom" }, "failed"],
+    ["a rate limit", 429, { message: "slow down" }, "failed"],
+  ])("%s", async (_name, status, body, expected) => {
+    answering(status, body);
+    expect(await new LaravelClient(createLogger()).repinRoom("42", 1_000)).toBe(expected);
+  });
+
+  it("answers failed when the network fails", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("ECONNREFUSED")));
+    expect(await new LaravelClient(createLogger()).repinRoom("42", 1_000)).toBe("failed");
+  });
+
+  it("gives up after the time it was given", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        (_url: string, init: RequestInit) =>
+          new Promise((_resolve, reject) => {
+            init.signal!.addEventListener("abort", () => reject(new Error("aborted")));
+          }),
+      ),
+    );
+    const answer = new LaravelClient(createLogger()).repinRoom("42", 1_000);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(await answer).toBe("failed");
+  });
+
+  it("does not ask for a Room id Laravel cannot know", async () => {
+    const fetchMock = answering(200, { success: true, target: "i-other" });
+    expect(await new LaravelClient(createLogger()).repinRoom("not-a-number", 1_000)).toBe("kept");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("LaravelClient — whenPinsSettled", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("waits for the pin-room posts of that Room, and only those", async () => {
+    const endPost: Array<() => void> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        () =>
+          new Promise((resolve) => endPost.push(() => resolve(jsonResponse(200, { success: true })))),
+      ),
+    );
+    const client = new LaravelClient(createLogger());
+    const settled: string[] = [];
+    void client.assertRoomPin("1");
+    void client.assertRoomPin("2");
+    void client.whenPinsSettled("1").then(() => settled.push("1"));
+    void client.whenPinsSettled("3").then(() => settled.push("3"));
+    const flush = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+    await flush();
+    expect(settled).toEqual(["3"]);
+    endPost[0]!();
+    await flush();
+    expect(settled).toEqual(["3", "1"]);
+    endPost[1]!();
+  });
+});

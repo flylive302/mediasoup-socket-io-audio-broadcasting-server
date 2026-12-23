@@ -14,6 +14,7 @@
  */
 import { config } from "@src/config/index.js";
 import { logger } from "@src/infrastructure/logger.js";
+import { fetchSocketsSafe } from "@src/shared/fetch-sockets-safe.js";
 import { emitToRoom } from "@src/shared/room-emit.js";
 import { reactError } from "@src/shared/react-error.js";
 import { recordRedisDegradation } from "@src/shared/redis-degradation.js";
@@ -28,6 +29,11 @@ import type { RoomMediaCluster } from "@src/domains/media/roomMediaCluster.js";
 export interface FinalizeLeaveOptions {
   /** True when invoked from the `disconnect` handler (socket already gone). */
   viaDisconnect: boolean;
+  /**
+   * Called once the Seat, the user's record and the roster events are out. Only the
+   * presence count is left then, and it waits for seconds when a fleet peer is gone.
+   */
+  onLeft?: (() => void) | undefined;
 }
 
 /**
@@ -103,6 +109,20 @@ export async function finalizeLeave(
       { roomId, userId, socketId: socket.id },
       "Stale socket disconnect ignored — user still live on a newer socket in this room",
     );
+    options.onLeft?.();
+    return null;
+  }
+
+  // The claim of a moved Room went before this leave was done: the user may be back on the
+  // new box, where a reserved Seat would be swept from under them.
+  const isBackOnNewBox = async () =>
+    options.viaDisconnect &&
+    roomManager.isClaimReleased(roomId) &&
+    (await fetchSocketsSafe(context.io, roomId, logger)).some(
+      (other) => other.id !== socket.id && Number(other.data?.user?.id) === userId,
+    );
+  if (await isBackOnNewBox()) {
+    clientManager.clearClientRoom(socket.id);
     return null;
   }
 
@@ -124,6 +144,18 @@ export async function finalizeLeave(
     ? await seatRepository.reserveSeat(roomId, String(userId), Date.now())
     : [];
   const reserved = reservedIndices.length > 0;
+  if (await isBackOnNewBox()) {
+    if (reserved) {
+      await seatRepository.reclaimSeat(
+        roomId,
+        String(userId),
+        Date.now(),
+        config.SEAT_RETENTION_GRACE_MS,
+      );
+    }
+    clientManager.clearClientRoom(socket.id);
+    return null;
+  }
 
   // EXECUTE
   // A reserved seat keeps its Redis entry (marked disconnectedAt) so seat:take
@@ -177,6 +209,7 @@ export async function finalizeLeave(
   // On disconnect the socket is already out of its rooms; this is a harmless
   // no-op there and the authoritative leave on the explicit path.
   if (!isBackIn) socket.leave(roomId);
+  options.onLeft?.();
 
   // Presence-authoritative count (leaver now excluded), and heal the advisory
   // integer to it. THIS is the symmetric backend update both paths share.

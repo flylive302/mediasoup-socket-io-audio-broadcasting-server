@@ -500,7 +500,7 @@ POLL_INTERVAL=${lifecycle_poll_interval_seconds}
 
 # --- Drain window: RENDERED by terraform, never a literal (ticket 18 AC #3) ---
 # Single source of truth = var.app_drain_ceiling_seconds, which mirrors the app's own
-# DRAIN_CEILING_MS in src/index.ts. Do NOT hand-edit these three numbers here.
+# DRAIN_CEILING_MS in src/index.ts. Do NOT hand-edit these numbers here.
 #   DRAIN_POLL      = how often we re-check drain status
 #   MAX_DRAIN_WAIT  = app ceiling + one poll tick. Strictly LESS than the ASG terminate
 #                     hook's heartbeat, so this script always completes the lifecycle
@@ -513,6 +513,11 @@ POLL_INTERVAL=${lifecycle_poll_interval_seconds}
 DRAIN_POLL=${drain_poll_interval_seconds}
 MAX_DRAIN_WAIT=${drain_poll_ceiling_seconds}
 DRAIN_REQUEST=${drain_request_seconds}
+# After the drain, still inside the same hook window (all counted in drain_hook_margin_seconds):
+#   SETTLE_WAIT     = clients whose Room just moved make their first reconnect to THIS address
+#   STOP_TIMEOUT    = SIGTERM-to-SIGKILL time for the app's shutdown steps (docker's own default is 10s)
+SETTLE_WAIT=${drain_settle_seconds}
+STOP_TIMEOUT=${container_stop_timeout_seconds}
 LOG_TAG="lifecycle-drain"
 
 log() { echo "[$(date -u '+%Y-%m-%dT%H:%M:%SZ')] [$LOG_TAG] $*"; }
@@ -544,30 +549,6 @@ while true; do
   if [ "$LIFECYCLE_STATE" = "Terminating:Wait" ]; then
     log "Termination detected! Lifecycle state: $LIFECYCLE_STATE"
 
-%{ if manage_instance_dns ~}
-    # --- Per-instance DNS cleanup (ticket 39) — best-effort, never blocks drain ---
-    # Files written by the boot-time registration block above, only present
-    # when that registration actually succeeded. Their absence (never
-    # registered, or the create call failed) is the normal "nothing to clean
-    # up" case, not an error.
-    if [ -f /opt/msab/.dns-hostname ] && [ -f /opt/msab/.cf-token ]; then
-      DNS_HOSTNAME=$(cat /opt/msab/.dns-hostname 2>/dev/null || echo "")
-      CF_TOKEN=$(cat /opt/msab/.cf-token 2>/dev/null || echo "")
-      if [ -n "$DNS_HOSTNAME" ] && [ -n "$CF_TOKEN" ]; then
-        log "Removing DNS record $DNS_HOSTNAME"
-        RECORD_ID=$(curl -s -X GET "https://api.cloudflare.com/client/v4/zones/${cloudflare_zone_id}/dns_records?type=A&name=$DNS_HOSTNAME" \
-          -H "Authorization: Bearer $CF_TOKEN" 2>/dev/null | grep -o '"id":"[^"]*"' | head -1 | cut -d'"' -f4)
-        if [ -n "$RECORD_ID" ]; then
-          curl -s -X DELETE "https://api.cloudflare.com/client/v4/zones/${cloudflare_zone_id}/dns_records/$RECORD_ID" \
-            -H "Authorization: Bearer $CF_TOKEN" >/dev/null 2>&1 || true
-          log "DNS record $DNS_HOSTNAME removed (id=$RECORD_ID)"
-        else
-          log "WARNING: could not resolve record id for $DNS_HOSTNAME — leaving it, next boot's create will just re-point it"
-        fi
-      fi
-    fi
-%{ endif ~}
-
     ASG_NAME=$(aws autoscaling describe-auto-scaling-instances \
       --instance-ids "$INSTANCE_ID" --region "$REGION" \
       --query 'AutoScalingInstances[0].AutoScalingGroupName' --output text 2>/dev/null)
@@ -586,7 +567,7 @@ while true; do
       ROOMS=$(echo "$STATUS" | grep -o '"rooms":[0-9]*' | grep -o '[0-9]*' || echo "?")
 
       if [ -n "$DRAINED" ]; then
-        log "Instance drained (rooms=$ROOMS) — completing lifecycle action"
+        log "Instance drained (rooms=$ROOMS)"
         break
       fi
 
@@ -596,14 +577,52 @@ while true; do
     done
 
     if [ $ELAPSED -ge $MAX_DRAIN_WAIT ]; then
-      log "Drain timeout reached — force-completing lifecycle action"
+      log "Drain timeout reached — stopping with rooms still open"
     fi
 
-    aws autoscaling complete-lifecycle-action \
+    log "Settling $${SETTLE_WAIT}s before this address goes away"
+    sleep $SETTLE_WAIT
+
+%{ if manage_instance_dns ~}
+    # Per-instance DNS cleanup: best effort, never blocks the steps below.
+    # AFTER the drain: a client only learns its Room's new address by reconnecting to this one.
+    # Files written by the boot-time registration block above, only present
+    # when that registration actually succeeded. Their absence (never
+    # registered, or the create call failed) is the normal "nothing to clean
+    # up" case, not an error.
+    if [ -f /opt/msab/.dns-hostname ] && [ -f /opt/msab/.cf-token ]; then
+      DNS_HOSTNAME=$(cat /opt/msab/.dns-hostname 2>/dev/null || echo "")
+      CF_TOKEN=$(cat /opt/msab/.cf-token 2>/dev/null || echo "")
+      if [ -n "$DNS_HOSTNAME" ] && [ -n "$CF_TOKEN" ]; then
+        log "Removing DNS record $DNS_HOSTNAME"
+        # `|| true`: under pipefail a curl timeout or an empty match would exit the whole script here.
+        RECORD_ID=$(curl -s --max-time ${dns_api_timeout_seconds} -X GET "https://api.cloudflare.com/client/v4/zones/${cloudflare_zone_id}/dns_records?type=A&name=$DNS_HOSTNAME" \
+          -H "Authorization: Bearer $CF_TOKEN" 2>/dev/null | grep -o '"id":"[^"]*"' | head -1 | cut -d'"' -f4 || true)
+        if [ -z "$RECORD_ID" ]; then
+          log "WARNING: could not resolve record id for $DNS_HOSTNAME — leaving it"
+        elif curl -sf --max-time ${dns_api_timeout_seconds} -X DELETE "https://api.cloudflare.com/client/v4/zones/${cloudflare_zone_id}/dns_records/$RECORD_ID" \
+          -H "Authorization: Bearer $CF_TOKEN" >/dev/null 2>&1; then
+          log "DNS record $DNS_HOSTNAME removed (id=$RECORD_ID)"
+        else
+          log "WARNING: could not remove DNS record $DNS_HOSTNAME (id=$RECORD_ID) — leaving it"
+        fi
+      fi
+    fi
+%{ endif ~}
+
+    log "Stopping container msab (up to $${STOP_TIMEOUT}s)"
+    docker stop -t $STOP_TIMEOUT msab >/dev/null 2>&1 || log "WARNING: docker stop msab failed — going on"
+
+    # Retry HERE, never by exiting: systemd would re-run the whole block, and the drain poll
+    # would then wait out its full ceiling on a container that is already stopped.
+    until aws autoscaling complete-lifecycle-action \
       --lifecycle-hook-name "msab-terminate-hook" \
       --auto-scaling-group-name "$ASG_NAME" \
       --lifecycle-action-result "CONTINUE" \
-      --instance-id "$INSTANCE_ID" --region "$REGION" 2>/dev/null
+      --instance-id "$INSTANCE_ID" --region "$REGION" 2>/dev/null; do
+      log "WARNING: complete-lifecycle-action failed — retrying in $${DRAIN_POLL}s"
+      sleep $DRAIN_POLL
+    done
 
     log "Lifecycle action completed — ASG will terminate this instance"
     exit 0

@@ -92,6 +92,7 @@ function createMockContext(remoteSockets: unknown[] = []) {
       sockets: { sockets: new Map() },
     },
     roomManager: {
+      isMovingAway: vi.fn().mockReturnValue(false),
       getRoom: vi.fn().mockReturnValue(null),
       getOrCreateRoom: vi
         .fn()
@@ -1065,5 +1066,61 @@ describe("joinRoomHandler — Room Video snapshot (room-video-player/02)", () =>
     const serverNow = cb.mock.calls[0]?.[0]?.serverNow as number;
     expect(serverNow).toBeGreaterThanOrEqual(before);
     expect(serverNow).toBeLessThanOrEqual(Date.now());
+  });
+});
+
+describe("joinRoomHandler — the Room moves to another box", () => {
+  /** `movedAfter`: the call that the mark falls behind. */
+  function worldWhereMarkFalls(movedAfter: "start" | "getOwner" | "claim" | "create" | "state") {
+    const ctx = createMockContext();
+    let moved = movedAfter === "start";
+    ctx.roomManager.isMovingAway = vi.fn(() => moved);
+    const markAfter = <T>(point: string, value: T) =>
+      vi.fn(async () => {
+        if (point === movedAfter) moved = true;
+        return value;
+      });
+    const cluster = { router: { rtpCapabilities: {} }, getSourceProducers: () => [] };
+    if (movedAfter === "getOwner") ctx.roomManager.getRoom.mockReturnValue(cluster);
+    ctx.roomManager.evictLocalRoom = vi.fn(async () => {});
+    ctx.roomManager.getOrCreateRoom = markAfter("create", cluster);
+    ctx.roomManager.state.get = markAfter("state", null);
+    ctx.roomRegistry = {
+      getOwner: markAfter("getOwner", "other-instance"),
+      claimOwnership: markAfter("claim", { won: true, owner: "self" }),
+      registerOrigin: vi.fn(async () => {}),
+      refreshOwnership: vi.fn(async () => {}),
+    };
+    return ctx;
+  }
+
+  async function join(ctx: ReturnType<typeof createMockContext>) {
+    const ack = vi.fn();
+    await joinRoomHandler(createMockSocket(), ctx)({ roomId: "42" }, ack);
+    return ack.mock.calls[0]![0];
+  }
+
+  it.each(["start", "getOwner", "claim", "create", "state"] as const)(
+    "answers room_handover when the mark falls at: %s",
+    async (point) => {
+      const ctx = worldWhereMarkFalls(point);
+      expect(await join(ctx)).toEqual({ success: false, error: "room_handover" });
+      expect(ctx.clientManager.setClientRoom).not.toHaveBeenCalled();
+      expect(ctx.laravelClient.assertRoomPin).toHaveBeenCalledTimes(point === "state" ? 1 : 0);
+    },
+  );
+
+  it("asks for no claim once the Room is marked", async () => {
+    for (const point of ["start", "getOwner"] as const) {
+      const ctx = worldWhereMarkFalls(point);
+      await join(ctx);
+      expect(ctx.roomRegistry.claimOwnership, point).not.toHaveBeenCalled();
+    }
+  });
+
+  it("creates no Room here when the mark falls while the claim is on its way", async () => {
+    const ctx = worldWhereMarkFalls("claim");
+    await join(ctx);
+    expect(ctx.roomManager.getOrCreateRoom).not.toHaveBeenCalled();
   });
 });

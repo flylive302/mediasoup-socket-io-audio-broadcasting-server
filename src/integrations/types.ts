@@ -151,6 +151,9 @@ export interface RepinBatchResult {
   held: number;
 }
 
+/** `unsupported` = a Laravel too old to move one Room; `failed` = the pin may or may not have moved. */
+export type RepinRoomAnswer = "moved" | "kept" | "unsupported" | "failed";
+
 export interface CascadeInfo {
   hosting_region: string | null;
   hosting_ip: string | null;

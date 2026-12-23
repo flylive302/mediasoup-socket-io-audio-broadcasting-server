@@ -24,7 +24,7 @@ import type { CascadeCoordinator } from "@src/domains/cascade/cascade-coordinato
 import type { CascadeRelay } from "@src/domains/cascade/cascade-relay.js";
 import type { ReleaseResult, RoomRegistry } from "./room-registry.js";
 import type { PresenceTracker } from "./presence-tracker.js";
-import type { StatusCoalescer } from "./status-coalescer.js";
+import { endedStatus, type StatusCoalescer } from "./status-coalescer.js";
 import type { RoomModeService } from "./mode/room-mode.service.js";
 import { metrics } from "@src/infrastructure/metrics.js";
 import type { ClientManager } from "@src/client/clientManager.js";
@@ -32,6 +32,11 @@ import { evictShrunkSeats } from "./seat-shrink-eviction.js";
 import { cancelLuckyNumberRound } from "@src/domains/lucky-number/index.js";
 import { clearVideoPlayerForRoom } from "@src/domains/video-player/index.js";
 import { LivestreamRooms } from "@src/domains/livestream-video/livestream-rooms.js";
+
+interface RoomMovingAway {
+  claimReleased: boolean;
+  skippedClose: string | null;
+}
 
 export class RoomManager {
   private readonly rooms = new Map<string, RoomMediaCluster>();
@@ -58,6 +63,8 @@ export class RoomManager {
   private ownershipHeartbeat: NodeJS.Timeout | null = null;
   private static readonly OWNERSHIP_HEARTBEAT_MS = 30_000;
   private ownershipReleased = false;
+  /** Rooms given to another box, or about to be. It outlives the local cluster. */
+  private readonly roomsMovingAway = new Map<string, RoomMovingAway>();
 
   constructor(
     private readonly workerManager: WorkerManager,
@@ -181,7 +188,8 @@ export class RoomManager {
         registry
           ?.refreshOwnership(roomId, selfId, { allowReclaim: !isEdgeRoom })
           .then((result) => {
-            if (isEdgeRoom) return;
+            // A pin-room sent now could land after the re-pin and bring the Room back.
+            if (isEdgeRoom || this.isMovingAway(roomId)) return;
             if (result === "reclaimed") {
               metrics.ownershipTransfers.inc({ kind: "reclaimed" });
               // a reclaim is a fresh win — make
@@ -402,7 +410,48 @@ export class RoomManager {
   async releaseOwnership(): Promise<ReleaseResult> {
     this.ownershipReleased = true;
     if (!this.roomRegistry) return { rooms: 0, released: 0, failed: 0 };
-    return this.roomRegistry.releaseOwnership(this.listRoomIds(), config.INSTANCE_ID);
+    const roomIds = new Set([...this.rooms.keys(), ...this.roomsMovingAway.keys()]);
+    return this.roomRegistry.releaseOwnership([...roomIds], config.INSTANCE_ID);
+  }
+
+  /** From here on joins answer `room_handover` and closes are skipped, until `unmarkMovingAway`. */
+  markMovingAway(roomId: string): void {
+    this.roomsMovingAway.set(roomId, { claimReleased: false, skippedClose: null });
+  }
+
+  isMovingAway(roomId: string): boolean {
+    return this.roomsMovingAway.has(roomId);
+  }
+
+  /** Another box may own the Room by now, and its users may be there. */
+  isClaimReleased(roomId: string): boolean {
+    return this.roomsMovingAway.get(roomId)?.claimReleased ?? false;
+  }
+
+  /** ⚠️ Can also CLOSE the Room: a close skipped since the mark is carried out now. */
+  unmarkMovingAway(roomId: string): void {
+    const reason = this.roomsMovingAway.get(roomId)?.skippedClose;
+    this.roomsMovingAway.delete(roomId);
+    if (!reason || !this.rooms.has(roomId)) return;
+    this.closeRoom(roomId, reason).catch((err) =>
+      reactError(err, { roomId }, "Room close after a cancelled move failed", { level: "error" }),
+    );
+  }
+
+  /** The mark stays: a rejoin here would win the claim back. */
+  async releaseRoomClaim(roomId: string): Promise<ReleaseResult> {
+    const move = this.roomsMovingAway.get(roomId);
+    if (move) move.claimReleased = true;
+    if (!this.roomRegistry) return { rooms: 0, released: 0, failed: 0 };
+    return this.roomRegistry.releaseOwnership([roomId], config.INSTANCE_ID);
+  }
+
+  /** The Room is an edge here, or other instances pipe from it. */
+  isCascaded(roomId: string): boolean {
+    return (
+      (this.cascadeCoordinator?.isEdgeRoom(roomId) ?? false) ||
+      (this.cascadeRelay?.hasRemotes(roomId) ?? false)
+    );
   }
 
   stopLivestreamRooms(): void {
@@ -664,6 +713,12 @@ export class RoomManager {
       logger.info({ roomId, reason }, "Room close skipped — ownership already released");
       return;
     }
+    const move = this.roomsMovingAway.get(roomId);
+    if (move) {
+      move.skippedClose = reason;
+      logger.info({ roomId, reason }, "Room close skipped — the Room is moving to another box");
+      return;
+    }
 
     const cluster = this.rooms.get(roomId);
     if (!cluster) {
@@ -706,14 +761,7 @@ export class RoomManager {
     // participant update for this Room, so a coalesced/heartbeat is_live:true
     // can't land after the close and resurrect a dead Room.
     this.statusCoalescer
-      .flushNow(roomId, {
-        is_live: false,
-        participant_count: 0,
-        ended_at: new Date().toISOString(),
-        hosting_region: null,
-        hosting_ip: null,
-        hosting_port: null,
-      })
+      .flushNow(roomId, endedStatus())
       .catch((err) =>
         reactError(err, { roomId }, "Laravel close status update failed", {
           level: "error",
@@ -805,14 +853,7 @@ export class RoomManager {
     // so a coalesced is_live:true can't resurrect the dead Room (same contract
     // as closeRoom).
     await this.statusCoalescer
-      .flushNow(roomId, {
-        is_live: false,
-        participant_count: 0,
-        ended_at: new Date().toISOString(),
-        hosting_region: null,
-        hosting_ip: null,
-        hosting_port: null,
-      })
+      .flushNow(roomId, endedStatus())
       .catch((err) =>
         reactError(
           err,

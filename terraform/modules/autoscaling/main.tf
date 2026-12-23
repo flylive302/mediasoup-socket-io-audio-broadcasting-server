@@ -48,16 +48,17 @@ locals {
 
   # --- Drain window, DERIVED ONCE (ticket 18 AC #3) -------------------------
   # Single source of truth: var.app_drain_ceiling_seconds (mirrors the app's own
-  # DRAIN_CEILING_MS). The three values below are the only consumers, and the
+  # DRAIN_CEILING_MS). The three values below are its only consumers, and the
   # ordering they must satisfy is asserted in tests/drain_window.tftest.hcl:
   #
   #   drain_request  == app ceiling      (120) — never ask the app for LESS than it needs
   #   drain_poll_ceiling > app ceiling   (125) — one poll tick of slack past the app's deadline
-  #   drain_poll_ceiling <  hook heartbeat (150) — the script finishes INSIDE the AWS window,
-  #                                                so complete-lifecycle-action never races
-  #                                                hook expiry (the script never sends a
-  #                                                lifecycle heartbeat, so there is no slack
-  #                                                to be had after the fact)
+  #   detection lag (10) + drain_poll_ceiling (125) + settle (10) + DNS removal (2 x 5)
+  #     + container stop (60) = 215 <  hook heartbeat (240)
+  #                                    — the script finishes INSIDE the AWS window, so
+  #                                      complete-lifecycle-action never races hook expiry
+  #                                      (the script never sends a lifecycle heartbeat, so
+  #                                      there is no slack to be had after the fact)
   drain_request_seconds      = var.app_drain_ceiling_seconds
   drain_poll_ceiling_seconds = var.app_drain_ceiling_seconds + var.drain_poll_interval_seconds
   drain_hook_heartbeat       = var.app_drain_ceiling_seconds + var.drain_hook_margin_seconds
@@ -339,7 +340,7 @@ resource "aws_autoscaling_lifecycle_hook" "launching" {
 }
 
 # --- Lifecycle Hook: Terminating ---
-# Gives MSAB time to drain WebRTC rooms before termination
+# Gives MSAB time to drain WebRTC rooms and stop cleanly before termination
 resource "aws_autoscaling_lifecycle_hook" "terminating" {
   name                   = "msab-terminate-hook"
   autoscaling_group_name = aws_autoscaling_group.msab.name
@@ -484,6 +485,10 @@ locals {
     drain_poll_interval_seconds = var.drain_poll_interval_seconds
     # Detection lag before the drain even starts — same budget as the drain (AC #3).
     lifecycle_poll_interval_seconds = var.lifecycle_poll_interval_seconds
+    # The steps after the drain — same budget again (drain_hook_margin_seconds).
+    drain_settle_seconds           = var.drain_settle_seconds
+    dns_api_timeout_seconds        = var.dns_api_timeout_seconds
+    container_stop_timeout_seconds = var.container_stop_timeout_seconds
 
     # Health-gate ceiling (aws-production 02 / F6): the docker-run→healthy budget,
     # from the SAME variable that feeds the ELB grace period and the launch-hook
