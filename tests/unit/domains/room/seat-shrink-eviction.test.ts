@@ -130,6 +130,37 @@ describe("evictShrunkSeats", () => {
     expect(client.isSpeaker).toBe(false);
   });
 
+  it("closes the producers of EVERY client the displaced user has in the Room", async () => {
+    const producers = new Map(
+      ["mic-phone", "mic-tablet"].map((id) => [
+        id,
+        { closed: false, appData: { userId: 55 }, close: vi.fn() },
+      ]),
+    );
+    const clients = [...producers.keys()].map((id) => ({
+      userId: 55,
+      producers: new Map([["mic", id]]),
+      isSpeaker: true,
+    }));
+
+    await evictShrunkSeats({
+      roomId: "r1",
+      newSeatCount: 10,
+      io,
+      redis: makeRedis(),
+      cascadeRelay: null,
+      seatRepository: {
+        evictSeatsAboveCount: vi.fn().mockResolvedValue([{ seatIndex: 12, userId: 55 }]),
+      } as any,
+      clientManager: makeClientManager({ clientsInRoom: clients }),
+      getRoom: vi.fn(() => ({ getProducer: (id: string) => producers.get(id) }) as any),
+    });
+
+    for (const producer of producers.values()) expect(producer.close).toHaveBeenCalledTimes(1);
+    expect(clients.map((c) => c.isSpeaker)).toEqual([false, false]);
+    expect(io.roomEmit.mock.calls.map((c: unknown[]) => c[0])).toEqual(["seat:cleared"]);
+  });
+
   it("releases the room's music mutex + broadcasts stop when the evicted user held it", async () => {
     const seatRepository = {
       evictSeatsAboveCount: vi

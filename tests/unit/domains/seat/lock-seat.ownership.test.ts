@@ -34,6 +34,7 @@ vi.mock("@src/shared/room-emit.js", () => ({
 }));
 
 import { lockSeatHandler } from "@src/domains/seat/handlers/lock-seat.handler.js";
+import { broadcastToRoom } from "@src/shared/room-emit.js";
 import {
   verifyRoomManager,
   verifyRoomModerationTarget,
@@ -163,6 +164,37 @@ describe("seat:lock — producer ownership (F-45)", () => {
     expect(musicProducer.close).toHaveBeenCalledTimes(1);
     expect(kickedClient.producers.size).toBe(0);
     expect(kickedClient.isSpeaker).toBe(false);
+  });
+
+  it("closes the producers of EVERY client the kicked user has in the Room", async () => {
+    const { producer, kickedClient, context, socket } = makeContext(7, 7);
+    const second = { ...makeProducer(7), id: "prod-7-tablet", close: vi.fn() };
+    const tablet = {
+      userId: 7,
+      producers: new Map<string, string>([["mic", second.id]]),
+      isSpeaker: true,
+    };
+    const bystander = {
+      userId: 8,
+      producers: new Map<string, string>([["mic", "prod-8"]]),
+      isSpeaker: true,
+    };
+    context.clientManager.getClientsInRoom.mockReturnValue([kickedClient, bystander, tablet]);
+    context.roomManager.getRoom.mockReturnValue({
+      getProducer: vi.fn((id: string) => (id === second.id ? second : producer)),
+    });
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    await lockSeatHandler(socket as any, context as any)({ roomId: "room-1", seatIndex: 0 });
+
+    expect(producer.close).toHaveBeenCalledTimes(1);
+    expect(second.close).toHaveBeenCalledTimes(1);
+    expect(tablet.isSpeaker).toBe(false);
+    expect(bystander.producers.get("mic")).toBe("prod-8");
+    expect(vi.mocked(broadcastToRoom).mock.calls.map((c) => c[2])).toEqual([
+      "seat:cleared",
+      "seat:locked",
+    ]);
   });
 
   it("releases the room's music mutex + broadcasts stop when the kicked user held it", async () => {

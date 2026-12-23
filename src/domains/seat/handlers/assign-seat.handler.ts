@@ -6,6 +6,7 @@ import { broadcastToRoom } from "@src/shared/room-emit.js";
 import { verifyRoomOwner } from "@src/domains/seat/seat.owner.js";
 import { config } from "@src/config/index.js";
 import { logger } from "@src/infrastructure/logger.js";
+import { closeUserMic } from "@src/domains/media/close-user-mic.js";
 
 export const assignSeatHandler = createHandler(
   "seat:assign",
@@ -43,9 +44,27 @@ export const assignSeatHandler = createHandler(
     }
 
     logger.info(
-      { roomId, targetUserId, seatIndex, assignedBy: userId, clearedSeatIndices: result.clearedSeatIndices ?? [] },
+      {
+        roomId,
+        targetUserId,
+        seatIndex,
+        assignedBy: userId,
+        clearedSeatIndices: result.clearedSeatIndices ?? [],
+        displacedUserId: result.displacedUserId,
+      },
       "User assigned to seat",
     );
+
+    // Before seat:updated: a client drops a clear whose user no longer sits there,
+    // and the displaced user's own app tears its mic down on this event.
+    if (result.displacedUserId !== undefined) {
+      const displacedUserId = Number(result.displacedUserId);
+      broadcastToRoom(socket.nsp, roomId, "seat:cleared", {
+        seatIndex,
+        userId: displacedUserId,
+      }, context.cascadeRelay);
+      closeUserMic(roomId, displacedUserId, "seat-assign", context);
+    }
 
     // When the assigned user is moved off other seats (a normal move, or
     // orphaned ghost slots from a reverse-index desync), broadcast the clear

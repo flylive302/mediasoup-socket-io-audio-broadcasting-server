@@ -94,7 +94,7 @@ async function withAuthCheck(
 //    - These alter the room's seating arrangement and should only be done by the room creator.
 //
 // 2. verifyRoomManager (permissive) — Owner OR Admin, no victim:
-//    - unlock-seat, invite, audioPlayer:play, videoPlayer:play
+//    - unlock-seat, invite, audioPlayer:play, videoPlayer:play, audio:produce (music)
 //    - Answers only "may this user moderate at all". Correct for actions that
 //      change a slot or the room, not a specific person.
 //

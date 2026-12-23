@@ -8,6 +8,7 @@ import {
 import { logger } from "@src/infrastructure/logger.js";
 import { broadcastToRoom } from "@src/shared/room-emit.js";
 import { closeAllUserProducers } from "@src/shared/producer-cleanup.js";
+import { clientsOfUserInRoom } from "@src/domains/media/close-user-mic.js";
 import { releaseMusicPlayerForUser } from "@src/domains/audio-player/audio-player.handler.js";
 
 import { dropLuckyNumberPick } from "@src/domains/lucky-number/index.js";
@@ -74,13 +75,9 @@ export const lockSeatHandler = createHandler(
       // Server-side producer close — don't rely on frontend.
       // dj-talk-over/02: close EVERY producer the kicked user holds (mic
       // AND music) — a kicked-from-seat DJ's music must not keep flowing.
-      const kickedClient = context.clientManager
-        .getClientsInRoom(roomId)
-        .find((c) => String(c.userId) === String(kicked));
-
-      if (kickedClient) {
-        const room = context.roomManager.getRoom(roomId);
-        closeAllUserProducers(kickedClient, kickedUserId, roomId, room, {
+      const room = context.roomManager.getRoom(roomId);
+      for (const client of clientsOfUserInRoom(context.clientManager, roomId, kicked)) {
+        closeAllUserProducers(client, kickedUserId, roomId, room, {
           reason: "seat-lock",
         });
       }

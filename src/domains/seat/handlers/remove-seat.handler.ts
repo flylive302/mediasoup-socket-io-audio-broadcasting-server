@@ -7,6 +7,7 @@ import { isVipAntiKickProtected } from "@src/domains/seat/vip.guard.js";
 import { logger } from "@src/infrastructure/logger.js";
 import { Errors } from "@src/shared/errors.js";
 import { dropLuckyNumberPick } from "@src/domains/lucky-number/index.js";
+import { closeUserMic } from "@src/domains/media/close-user-mic.js";
 
 export const removeSeatHandler = createHandler(
   "seat:remove",
@@ -60,6 +61,8 @@ export const removeSeatHandler = createHandler(
         context.cascadeRelay,
       );
     }
+
+    closeUserMic(roomId, targetUserId, "seat-remove", context);
 
     // lucky-number/03: a vacated Seat can never win — drop the pick (REACT).
     void dropLuckyNumberPick(context.redis, roomId, targetUserIdStr);

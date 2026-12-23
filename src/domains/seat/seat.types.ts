@@ -42,5 +42,7 @@ export type SeatActionResult =
       // operation. Handlers emit one `seat:cleared` per index so observers
       // drop all stale slots (the user can only occupy one seat).
       clearedSeatIndices?: number[];
+      // seat:assign only: the other user who sat on the assigned Seat.
+      displacedUserId?: string;
     }
   | { success: false; error: string };

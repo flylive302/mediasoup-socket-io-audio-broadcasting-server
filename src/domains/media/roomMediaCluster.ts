@@ -229,12 +229,15 @@ export class RoomMediaCluster {
     if (!this.sourceRouter) throw new Error("Cluster not initialized");
 
     this.sourceRouter.registerProducer(producer, clientLeg);
-    this.sourceProducerIds.add(producer.id);
-
-    // Clean up tracking when producer closes
-    producer.on("transportclose", () => {
-      this.sourceProducerIds.delete(producer.id);
-    });
+    // A dead id left here makes every later distribution router fail to pipe it,
+    // and with that every new listener's join. A producer that is already closed
+    // fires no more events, so it is never added.
+    if (!producer.closed) {
+      this.sourceProducerIds.add(producer.id);
+      producer.observer.on("close", () => {
+        this.sourceProducerIds.delete(producer.id);
+      });
+    }
 
     await this.pipeProducerToAllDistributionRouters(producer.id);
   }
@@ -293,6 +296,21 @@ export class RoomMediaCluster {
 
   getProducer(producerId: string): mediasoup.types.Producer | undefined {
     return this.sourceRouter?.getProducer(producerId);
+  }
+
+  // A mic piped in from another instance is not the user's own to close here: a
+  // reverse pipe is flagged, a forward pipe carries no appData.
+  openMicsOf(userId: number): mediasoup.types.Producer[] {
+    return [...this.sourceProducerIds]
+      .map((id) => this.sourceRouter?.getProducer(id))
+      .filter((p) => p !== undefined)
+      .filter(
+        (p) =>
+          !p.closed &&
+          p.appData.source === "mic" &&
+          p.appData.viaReversePipe !== true &&
+          String(p.appData.userId) === String(userId),
+      );
   }
 
   /**

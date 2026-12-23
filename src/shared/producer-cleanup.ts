@@ -51,31 +51,52 @@ export function closeAllUserProducers(
 
   if (client.producers.size === 0) return;
 
-  for (const [source, producerId] of [...client.producers.entries()]) {
-    const producer = room?.getProducer(producerId);
-    if (producer && !producer.closed) {
-      if (producer.appData.userId === userId) {
-        producer.close();
-        logger.info(
-          { ...logContext, roomId, userId, source, producerId },
-          "Producer closed on removal",
-        );
-      } else {
-        logger.warn(
-          {
-            ...logContext,
-            roomId,
-            userId,
-            source,
-            producerId,
-            producerUserId: producer.appData.userId,
-          },
-          "Skipped producer close on removal — producer no longer owned by target user (F-45)",
-        );
-      }
-    }
-    client.producers.delete(source);
+  for (const source of [...client.producers.keys()]) {
+    closeTrackedProducer(client, source, userId, roomId, room, logContext);
+  }
+}
+
+/**
+ * Closes one tracked producer under the same ownership guard and stops tracking
+ * it. Returns its id when it was open and is now closed, else null.
+ */
+export function closeTrackedProducer(
+  client: ProducerOwnerClient,
+  source: string,
+  userId: number,
+  roomId: string,
+  room: ProducerRoomLike | undefined,
+  logContext: Record<string, unknown> = {},
+): string | null {
+  const producerId = client.producers.get(source);
+  if (producerId === undefined) return null;
+
+  client.producers.delete(source);
+  client.isSpeaker = client.producers.size > 0;
+
+  const producer = room?.getProducer(producerId);
+  if (!producer || producer.closed) return null;
+
+  // Compared as strings: a Redis id is a string where a client holds a number.
+  if (String(producer.appData.userId) !== String(userId)) {
+    logger.warn(
+      {
+        ...logContext,
+        roomId,
+        userId,
+        source,
+        producerId,
+        producerUserId: producer.appData.userId,
+      },
+      "Skipped producer close on removal — producer no longer owned by target user (F-45)",
+    );
+    return null;
   }
 
-  client.isSpeaker = client.producers.size > 0;
+  producer.close();
+  logger.info(
+    { ...logContext, roomId, userId, source, producerId },
+    "Producer closed on removal",
+  );
+  return producerId;
 }

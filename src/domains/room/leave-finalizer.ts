@@ -19,6 +19,7 @@ import { reactError } from "@src/shared/react-error.js";
 import { recordRedisDegradation } from "@src/shared/redis-degradation.js";
 import { dropLuckyNumberPick } from "@src/domains/lucky-number/index.js";
 import { announcesLeave } from "@src/domains/livestream-video/livestream-video.gates.js";
+import { closeUserMic } from "@src/domains/media/close-user-mic.js";
 import type { Socket } from "socket.io";
 import type { AppContext } from "@src/context.js";
 
@@ -124,6 +125,8 @@ export async function finalizeLeave(
   const seatResult = reserved
     ? ({ success: false, error: "" } as const)
     : await seatRepository.leaveSeat(roomId, String(userId));
+  // The leaver's own transports are closed above; this reaches their other devices.
+  if (seatResult.success) closeUserMic(roomId, userId, "room-leave", context);
   clientManager.clearClientRoom(socket.id);
   await Promise.all([
     userRoomRepository.clearUserRoom(userId),
