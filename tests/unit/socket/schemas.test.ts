@@ -6,6 +6,8 @@ import {
   joinRoomSchema,
   profileSyncSchema,
   livestreamViewersSchema,
+  videoPauseSchema,
+  videoResumeSchema,
 } from "@src/socket/schemas.js";
 
 describe("Message Schemas", () => {
@@ -265,5 +267,18 @@ describe("livestreamViewersSchema", () => {
 
   it("refuses a missing roomId", () => {
     expect(livestreamViewersSchema.safeParse({}).success).toBe(false);
+  });
+});
+
+describe.each([
+  ["videoPauseSchema", videoPauseSchema],
+  ["videoResumeSchema", videoResumeSchema],
+])("%s", (_name, schema) => {
+  it("takes a roomId and nothing more", () => {
+    expect(schema.safeParse({ roomId: "7" })).toEqual({ success: true, data: { roomId: "7" } });
+  });
+
+  it.each([{}, { roomId: "" }, { roomId: 7 }, null])("refuses %j", (payload) => {
+    expect(schema.safeParse(payload).success).toBe(false);
   });
 });

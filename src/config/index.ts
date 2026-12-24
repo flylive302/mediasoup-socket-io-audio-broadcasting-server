@@ -213,6 +213,11 @@ const configSchema = z.object({
     (v) => (v === "" || v === undefined ? undefined : v),
     z.coerce.number().int().min(0).max(2000).default(1000),
   ),
+  // How long a live goes on without its Host. The max is Node's own: a longer timer fires at once.
+  LIVESTREAM_AWAY_TIMEOUT_MS: z.preprocess(
+    (v) => (v === "" || v === undefined ? undefined : v),
+    z.coerce.number().int().positive().max(2 ** 31 - 1).default(120_000),
+  ),
   // picks ~1 per 300 ms per (sender, room); FE coalesces taps.
   RATE_LIMIT_LUCKY_NUMBER_PICKS_PER_WINDOW: z.coerce.number().default(1),
   RATE_LIMIT_LUCKY_NUMBER_PICKS_WINDOW_SECONDS: z.coerce.number().default(0.3),

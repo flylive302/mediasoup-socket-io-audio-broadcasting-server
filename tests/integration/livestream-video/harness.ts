@@ -12,6 +12,10 @@ import { clearRoomOwner } from "@src/domains/seat/seat.owner.js";
 import type { GoLiveVerdict, RoomKind } from "@src/integrations/laravelClient.js";
 import { mediaHandler } from "@src/domains/media/media.handler.js";
 import { livestreamVideoHandler } from "@src/domains/livestream-video/index.js";
+import {
+  hostMediaOf,
+  LivestreamHostAway,
+} from "@src/domains/livestream-video/livestream-host-away.js";
 
 export interface Ack {
   success: boolean;
@@ -219,6 +223,12 @@ export interface World {
     getGoLiveVerdict: Mock<GetGoLiveVerdict>;
   };
   seatRepository: { getUserSeat: Mock<GetUserSeat> };
+  /** The real module, wired as in RoomManager. A Room is known once `buildCluster` made it. */
+  hostAway: LivestreamHostAway;
+  saveStart: Mock<(roomId: string, startedAt: number) => Promise<void>>;
+  closeRoom: Mock<(roomId: string, reason: string) => Promise<void>>;
+  /** Every send of every socket and of the server itself, in order. */
+  timeline: RecordedEvent[];
   /** Allows every request unless a test says otherwise. */
   rateLimiter: { isAllowed: Mock<IsAllowed> };
   buildCluster(roomId: string, kind: RoomKind): Promise<RoomMediaCluster>;
@@ -240,7 +250,7 @@ export interface World {
   closeAll(): Promise<void>;
 }
 
-export function createWorld(): World {
+export function createWorld({ awayTimeoutMs = 120_000 } = {}): World {
   const clusters = new Map<string, RoomMediaCluster>();
   const clients = new Map<string, FakeClient>();
   const ctxState: { cascadeCoordinator: unknown } = { cascadeCoordinator: null };
@@ -277,6 +287,25 @@ export function createWorld(): World {
     isAllowed: vi.fn<IsAllowed>(async () => true),
   };
 
+  const timeline: RecordedEvent[] = [];
+  const saveStart: World["saveStart"] = vi.fn(async () => {});
+  const closeRoom: World["closeRoom"] = vi.fn(async () => {});
+  const hostAway = new LivestreamHostAway(
+    {
+      emit: (room, event, data) => timeline.push({ event, data, via: "nsp.to", room }),
+      hostMedia: (roomId) => {
+        const owner = owners.get(roomId);
+        return hostMediaOf(clusters.get(roomId), typeof owner === "number" ? String(owner) : null);
+      },
+      isEdge: () => false,
+      isOwner: async () => true,
+      saveStart,
+      closeRoom,
+      isMovingAway: () => false,
+    },
+    awayTimeoutMs,
+  );
+
   const setOwner = (roomId: string, owner: number | Error) => {
     owners.set(roomId, owner);
     touchedRooms.add(roomId);
@@ -290,7 +319,10 @@ export function createWorld(): World {
     laravelClient: laravel,
     seatRepository,
     rateLimiter,
-    roomManager: { getRoom: (id: string) => clusters.get(id) },
+    roomManager: {
+      getRoom: (id: string) => clusters.get(id),
+      livestreamHostAway: hostAway,
+    },
     clientManager: { getClient: (socketId: string) => clients.get(socketId) },
     get cascadeCoordinator() {
       return ctxState.cascadeCoordinator;
@@ -307,6 +339,10 @@ export function createWorld(): World {
     clusters,
     laravel,
     seatRepository,
+    hostAway,
+    saveStart,
+    closeRoom,
+    timeline,
     rateLimiter,
     // Same construction as RoomManager.doCreateRoom, flag read at this call.
     async buildCluster(roomId, kind) {
@@ -317,16 +353,22 @@ export function createWorld(): World {
       );
       await cluster.initialize();
       clusters.set(roomId, cluster);
+      if (cluster.kind === "livestream") {
+        cluster.setOnProducerClosed(() => hostAway.checkLost(roomId));
+        hostAway.open(roomId, false);
+      }
       return cluster;
     },
     addSocket({ userId, rooms = [], preseedProducers = false, socketId }) {
       const id = socketId ?? `socket-${userId}`;
       const events: RecordedEvent[] = [];
       const listeners = new Map<string, (...args: unknown[]) => unknown>();
+      const record = (sent: RecordedEvent) => {
+        events.push(sent);
+        timeline.push(sent);
+      };
       const recorder = (via: RecordedEvent["via"], room?: string) => ({
-        emit: (event: string, data: unknown) => {
-          events.push({ event, data, via, room });
-        },
+        emit: (event: string, data: unknown) => record({ event, data, via, room }),
       });
       const socket = {
         id,
@@ -338,9 +380,7 @@ export function createWorld(): World {
         local: { to: (room: string) => recorder("local.to", room) },
         to: (room: string) => recorder("to", room),
         nsp: { to: (room: string) => recorder("nsp.to", room) },
-        emit: (event: string, data: unknown) => {
-          events.push({ event, data, via: "emit" });
-        },
+        emit: (event: string, data: unknown) => record({ event, data, via: "emit" }),
       } as unknown as Socket;
 
       const client: FakeClient = {
@@ -384,6 +424,7 @@ export function createWorld(): World {
       ctxState.cascadeCoordinator = coordinator;
     },
     async closeAll() {
+      hostAway.stopAll();
       for (const cluster of clusters.values()) await cluster.close();
       clusters.clear();
       clients.clear();

@@ -239,6 +239,7 @@ describe("audio:produce — source registry", () => {
     const cluster = {
       getTransport: vi.fn().mockReturnValue(transport),
       audioObserver: null,
+      trackProducer: vi.fn(),
       registerProducer: vi.fn().mockResolvedValue(undefined),
     };
     return {
@@ -315,6 +316,7 @@ describe("audio:produce — displaced producer cleanup", () => {
     const cluster = {
       getTransport: vi.fn().mockReturnValue(transport),
       audioObserver: null,
+      trackProducer: vi.fn(),
       registerProducer: vi.fn().mockResolvedValue(undefined),
       getProducer: vi.fn((id: string) => producers.get(id)),
     };
@@ -644,6 +646,7 @@ describe("media handlers — room membership gate", () => {
             produce: vi.fn().mockResolvedValue(createMockProducer("prod-1")),
           }),
           audioObserver: null,
+          trackProducer: vi.fn(),
           registerProducer: vi.fn().mockResolvedValue(undefined),
         }),
       },
@@ -713,6 +716,7 @@ describe("audio:produce — a mic needs a Seat", () => {
       kind: "audio",
       getTransport: vi.fn().mockReturnValue(transport),
       audioObserver: null,
+      trackProducer: vi.fn(),
       registerProducer: vi.fn().mockResolvedValue(undefined),
     };
     const client = { producers: new Map<string, string>(), isSpeaker: false, userId: USER_ID };

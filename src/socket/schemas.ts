@@ -158,6 +158,14 @@ export const videoCloseProducerSchema = z.object({
   producerId: z.string().uuid(),
 });
 
+export const videoPauseSchema = z.object({
+  roomId: roomIdSchema,
+});
+
+export const videoResumeSchema = z.object({
+  roomId: roomIdSchema,
+});
+
 export const livestreamEndSchema = z.object({
   roomId: roomIdSchema,
 });

@@ -31,6 +31,8 @@ export interface RoomState {
   seatCount: number; // Per-room seat count (default 15)
   seatCountSource?: SeatCountSource;
   mode: RoomMode; // interactive↔broadcast tier (default "interactive")
+  /** A Livestream Room whose Host has sent a picture. Absent while still in the preview. */
+  liveStartedAt?: number;
   createdAt: number;
   lastActivityAt: number;
 }

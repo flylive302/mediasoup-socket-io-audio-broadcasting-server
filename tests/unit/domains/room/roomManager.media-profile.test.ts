@@ -16,6 +16,7 @@ vi.mock("@src/config/index.js", () => ({
     AWS_REGION: "test-region",
     PUBLIC_IP: "1.2.3.4",
     PORT: 3030,
+    LIVESTREAM_AWAY_TIMEOUT_MS: 120_000,
     get LIVESTREAM_VIDEO_ENABLED() {
       return flags.LIVESTREAM_VIDEO_ENABLED;
     },
@@ -23,14 +24,28 @@ vi.mock("@src/config/index.js", () => ({
 }));
 
 const clusterProfiles = vi.hoisted(() => [] as unknown[]);
+/** What the Host sends in the newest cluster. */
+const host = vi.hoisted(() => ({ sending: false }));
+const WORKER_PID = 4711;
 
 vi.mock("@src/domains/media/roomMediaCluster.js", () => ({
   RoomMediaCluster: class {
     audioObserver = null;
     router = { rtpCapabilities: {} };
     initialize = vi.fn().mockResolvedValue(undefined);
-    close = vi.fn().mockResolvedValue(undefined);
     setActiveSpeakerDetector = vi.fn();
+    onProducerClosed = () => {};
+    setOnProducerClosed = (callback: () => void) => {
+      this.onProducerClosed = callback;
+    };
+    isSending = () => host.sending;
+    getVideoProducerOf = () => (host.sending ? { paused: false } : undefined);
+    getWorkerPids = () => [WORKER_PID];
+    /** As the real one: the producers close with it. */
+    close = vi.fn(async () => {
+      host.sending = false;
+      this.onProducerClosed();
+    });
     constructor(_wm: unknown, _logger: unknown, profile: unknown) {
       clusterProfiles.push(profile);
     }
@@ -65,15 +80,18 @@ function makeRoomManager(
     kind: "audio",
   }),
 ) {
+  const emit = vi.fn();
+  const localEmit = vi.fn();
+  const workerManager = { setOnWorkerDied: vi.fn() };
   const laravelClient = {
     updateRoomStatus: vi.fn().mockResolvedValue(undefined),
     getRoomData,
   };
   /* eslint-disable @typescript-eslint/no-explicit-any */
   const rm = new RoomManager(
-    { setOnWorkerDied: vi.fn() } as any,
+    workerManager as any,
     {} as any,
-    { to: vi.fn(() => ({ emit: vi.fn() })) } as any,
+    { to: () => ({ emit }), local: { to: () => ({ emit: localEmit }) } } as any,
     laravelClient as any,
     {
       forget: vi.fn(),
@@ -84,9 +102,10 @@ function makeRoomManager(
     get: vi.fn().mockResolvedValue(null),
     save: vi.fn().mockResolvedValue(undefined),
     delete: vi.fn().mockResolvedValue(undefined),
+    markLiveStarted: vi.fn().mockResolvedValue(1),
   };
   /* eslint-enable @typescript-eslint/no-explicit-any */
-  return { rm, getRoomData };
+  return { rm, getRoomData, emit, localEmit, workerManager };
 }
 
 const livestreamRoomData = () =>
@@ -176,5 +195,110 @@ describe("RoomManager builds each Room's cluster from its Laravel kind", () => {
     await rm.evictLocalRoom(ROOM);
 
     expect(rm.livestreamHostOf(ROOM)).toBeNull();
+  });
+});
+
+describe("RoomManager ends an absence of the Host with the Room", () => {
+  const LATER = 10 * 60_000;
+  let h: ReturnType<typeof makeRoomManager>;
+
+  beforeEach(async () => {
+    vi.useFakeTimers();
+    flags.LIVESTREAM_VIDEO_ENABLED = true;
+    host.sending = false;
+    clearRoomOwner(ROOM);
+    h = makeRoomManager(livestreamRoomData());
+    await h.rm.getOrCreateRoom(ROOM);
+    host.sending = true;
+    h.rm.livestreamHostAway.pictureStarted(ROOM);
+  });
+
+  afterEach(() => {
+    h.rm.stopLivestreamRooms();
+    clearRoomOwner(ROOM);
+    vi.useRealTimers();
+  });
+
+  const hostLeaves = () => {
+    host.sending = false;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (h.rm.getRoom(ROOM) as any).onProducerClosed();
+  };
+  const closeReasons = () =>
+    h.emit.mock.calls.filter((c) => c[0] === "room:closed").map((c) => c[1].reason);
+
+  it("a producer close starts it, and the timeout closes the Room", async () => {
+    hostLeaves();
+    expect(h.localEmit.mock.calls.map((c) => c[0])).toEqual(["room:hostAway"]);
+
+    await vi.advanceTimersByTimeAsync(120_000);
+
+    expect(closeReasons()).toEqual(["host_away_timeout"]);
+    expect(h.rm.getRoom(ROOM)).toBeUndefined();
+  });
+
+  it("a move that is cancelled after the timeout leaves the live of a Host who came back", async () => {
+    hostLeaves();
+    h.rm.markMovingAway(ROOM);
+    await vi.advanceTimersByTimeAsync(121_000);
+
+    host.sending = true;
+    h.rm.livestreamHostAway.pictureStarted(ROOM);
+    h.rm.unmarkMovingAway(ROOM);
+    await vi.advanceTimersByTimeAsync(LATER);
+
+    expect(closeReasons()).toEqual([]);
+    expect(h.rm.getRoom(ROOM)).toBeDefined();
+  });
+
+  it("a move that is cancelled after the timeout ends the live of a Host who is still away", async () => {
+    hostLeaves();
+    h.rm.markMovingAway(ROOM);
+    await vi.advanceTimersByTimeAsync(121_000);
+    expect(closeReasons()).toEqual([]);
+
+    h.rm.unmarkMovingAway(ROOM);
+    await vi.advanceTimersByTimeAsync(10_000);
+
+    expect(closeReasons()).toEqual(["host_away_timeout"]);
+  });
+
+  const workerDies = async () => {
+    await h.workerManager.setOnWorkerDied.mock.calls[0]![0](WORKER_PID);
+  };
+  it.each([
+    ["closeRoom", () => h.rm.closeRoom(ROOM, "livestream_ended"), ["livestream_ended"]],
+    ["evictLocalRoom", () => h.rm.evictLocalRoom(ROOM), []],
+    ["worker death", workerDies, ["worker_died"]],
+    [
+      "worker death when the close fails",
+      async () => {
+        vi.spyOn(h.rm, "closeRoom").mockRejectedValue(new Error("redis down"));
+        await workerDies();
+      },
+      [],
+    ],
+    ["stopLivestreamRooms", async () => h.rm.stopLivestreamRooms(), []],
+  ])("%s clears the timer", async (_name, end, reasons) => {
+    hostLeaves();
+    const closeRoom = vi.spyOn(h.rm, "closeRoom");
+
+    await end();
+    closeRoom.mockClear();
+    await vi.advanceTimersByTimeAsync(LATER);
+
+    expect(h.rm.livestreamHostAway.statusOf(ROOM)).toEqual({ hostLive: false, hostAway: null });
+    expect(closeRoom).not.toHaveBeenCalled();
+    expect(closeReasons()).toEqual(reasons);
+  });
+
+  it.each([
+    ["closeRoom", () => h.rm.closeRoom(ROOM, "livestream_ended")],
+    ["evictLocalRoom", () => h.rm.evictLocalRoom(ROOM)],
+  ])("the producers that %s closes start none", async (_name, end) => {
+    await end();
+    await vi.advanceTimersByTimeAsync(LATER);
+
+    expect(h.localEmit).not.toHaveBeenCalled();
   });
 });

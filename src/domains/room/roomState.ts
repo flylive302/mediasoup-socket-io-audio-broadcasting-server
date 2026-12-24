@@ -58,6 +58,20 @@ export class RoomStateRepository {
         return state.mode
       `,
     });
+    // Update-if-exists, like setRoomMode. The first start wins.
+    this.redis.defineCommand("markLiveStarted", {
+      numberOfKeys: 1,
+      lua: `
+        local data = redis.call('GET', KEYS[1])
+        if not data then return nil end
+        local state = cjson.decode(data)
+        if not state.liveStartedAt then
+          state.liveStartedAt = tonumber(ARGV[1])
+          redis.call('SETEX', KEYS[1], tonumber(ARGV[2]), cjson.encode(state))
+        end
+        return state.liveStartedAt
+      `,
+    });
     this.commandDefined = true;
   }
 
@@ -152,5 +166,20 @@ export class RoomStateRepository {
     );
 
     return result as RoomMode | null;
+  }
+
+  /** Returns the stored start, which can be an earlier one; null when the Room's state is gone. */
+  async markLiveStarted(roomId: string, startedAt: number): Promise<number | null> {
+    const key = `${this.PREFIX}${roomId}`;
+    this.ensureCommand();
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const result = await (this.redis as any).markLiveStarted(
+      key,
+      startedAt.toString(),
+      this.TTL.toString(),
+    );
+
+    return result as number | null;
   }
 }

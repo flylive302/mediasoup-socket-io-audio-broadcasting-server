@@ -232,6 +232,8 @@ const audioProduceHandler = createHandler(
       rtpParameters: rtpParameters as mediasoup.types.RtpParameters,
       appData: { userId: socket.data.user.id, source },
     });
+    // Before the old mic closes below: a Host who swaps mics would look gone.
+    cluster?.trackProducer(producer);
 
     // Track producer on client, keyed by `source` (not `kind`) so mic + music
     // coexist for discovery by new joiners.
