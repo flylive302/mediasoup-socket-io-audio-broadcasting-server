@@ -438,6 +438,7 @@ export class LaravelClient {
     owner_id: number;
     max_seats: number | null;
     kind: RoomKind;
+    is_private: boolean | null;
   }> {
     const response = await this.get(`/api/v1/internal/rooms/${roomId}`);
 
@@ -474,7 +475,11 @@ export class LaravelClient {
     const kindRaw = (parsed as { kind?: unknown }).kind;
     const kind: RoomKind = kindRaw === "livestream" ? "livestream" : "audio";
 
-    return { owner_id: ownerId, max_seats: maxSeats, kind };
+    // null = unknown (old backend): callers must not read it as "public".
+    const isPrivateRaw = (parsed as { is_private?: unknown }).is_private;
+    const isPrivate = typeof isPrivateRaw === "boolean" ? isPrivateRaw : null;
+
+    return { owner_id: ownerId, max_seats: maxSeats, kind, is_private: isPrivate };
   }
 
   /**

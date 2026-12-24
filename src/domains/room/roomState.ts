@@ -72,6 +72,17 @@ export class RoomStateRepository {
         return state.liveStartedAt
       `,
     });
+    // Update-if-exists, like setRoomMode.
+    this.redis.defineCommand("setRoomPrivate", {
+      numberOfKeys: 1,
+      lua: `
+        local data = redis.call('GET', KEYS[1])
+        if not data then return end
+        local state = cjson.decode(data)
+        state.isPrivate = ARGV[1] == '1'
+        redis.call('SETEX', KEYS[1], tonumber(ARGV[2]), cjson.encode(state))
+      `,
+    });
     this.commandDefined = true;
   }
 
@@ -166,6 +177,18 @@ export class RoomStateRepository {
     );
 
     return result as RoomMode | null;
+  }
+
+  async setPrivate(roomId: string, isPrivate: boolean): Promise<void> {
+    const key = `${this.PREFIX}${roomId}`;
+    this.ensureCommand();
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    await (this.redis as any).setRoomPrivate(
+      key,
+      isPrivate ? "1" : "0",
+      this.TTL.toString(),
+    );
   }
 
   /** Returns the stored start, which can be an earlier one; null when the Room's state is gone. */

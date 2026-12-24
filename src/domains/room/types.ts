@@ -33,6 +33,8 @@ export interface RoomState {
   mode: RoomMode; // interactive↔broadcast tier (default "interactive")
   /** A Livestream Room whose Host has sent a picture. Absent while still in the preview. */
   liveStartedAt?: number;
+  /** Locked with a password in Laravel. Absent = not private. */
+  isPrivate?: boolean;
   createdAt: number;
   lastActivityAt: number;
 }

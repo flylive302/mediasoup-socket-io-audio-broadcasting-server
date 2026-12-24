@@ -29,6 +29,8 @@ export const Errors = {
    * next heartbeat, so the client retries ONCE after a short delay.
    */
   ROOM_HANDOVER: "room_handover",
+  /** A private Livestream Room is at its Viewer cap; the ack also carries `cap`. */
+  ROOM_FULL: "room_full",
 
   // Lucky Number — machine-readable, FE maps to copy
   LUCKY_NUMBER_DISABLED: "lucky_number_disabled",

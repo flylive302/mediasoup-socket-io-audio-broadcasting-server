@@ -397,7 +397,7 @@ describe("LaravelClient — repinRooms (room-pin-owner-mismatch/01)", () => {
   });
 });
 
-describe("LaravelClient — getRoomData kind", () => {
+describe("LaravelClient — getRoomData kind and is_private", () => {
   let client: LaravelClient;
 
   beforeEach(() => {
@@ -428,6 +428,28 @@ describe("LaravelClient — getRoomData kind", () => {
     const room = await client.getRoomData("42");
 
     expect(room.kind).toBe(expected);
+  });
+
+  it.each([
+    [{ is_private: true }, true],
+    [{ is_private: false }, false],
+    [{}, null],
+    [{ is_private: null }, null],
+    [{ is_private: 1 }, null],
+    [{ is_private: "false" }, null],
+  ])("reads is_private, and anything but a boolean as unknown: %j -> %s", async (extra, expected) => {
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValue(
+          jsonResponse(200, { owner_id: 1, max_seats: null, kind: "livestream", ...extra }),
+        ),
+    );
+
+    const room = await client.getRoomData("42");
+
+    expect(room.is_private).toBe(expected);
   });
 });
 
