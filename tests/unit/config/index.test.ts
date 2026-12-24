@@ -605,3 +605,35 @@ describe("RATE_LIMIT_LIVESTREAM_VIEWERS_* (livestream:viewers)", () => {
     await expect(import("@src/config/index.js")).rejects.toThrow();
   });
 });
+
+describe("LIVESTREAM_AWAY_TIMEOUT_MS (a Host who stays away)", () => {
+  const original = { ...process.env };
+
+  beforeEach(() => {
+    process.env = { ...REQUIRED_ENV, NODE_ENV: "development", INSTANCE_ID_OVERRIDE: "dev-host" } as NodeJS.ProcessEnv;
+    vi.resetModules();
+  });
+
+  afterEach(() => {
+    process.env = { ...original };
+    vi.resetModules();
+  });
+
+  it.each([undefined, ""])("is two minutes for %j", async (value) => {
+    if (value !== undefined) process.env.LIVESTREAM_AWAY_TIMEOUT_MS = value;
+    const { config } = await import("@src/config/index.js");
+    expect(config.LIVESTREAM_AWAY_TIMEOUT_MS).toBe(120_000);
+  });
+
+  it("takes a value from the environment", async () => {
+    process.env.LIVESTREAM_AWAY_TIMEOUT_MS = "300000";
+    const { config } = await import("@src/config/index.js");
+    expect(config.LIVESTREAM_AWAY_TIMEOUT_MS).toBe(300_000);
+  });
+
+  // Node fires a timer above 2^31-1 ms at once, which would end every live at the first pause.
+  it.each(["0", "2147483648"])("refuses %s, which would end a live at once", async (value) => {
+    process.env.LIVESTREAM_AWAY_TIMEOUT_MS = value;
+    await expect(import("@src/config/index.js")).rejects.toThrow();
+  });
+});

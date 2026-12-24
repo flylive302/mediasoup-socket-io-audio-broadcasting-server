@@ -64,6 +64,11 @@ export class RoomMediaCluster {
 
   private activeSpeakerDetector: { stop(): void } | null = null;
 
+  /** Every open client producer, also one that is not registered yet. */
+  private readonly openProducers = new Set<mediasoup.types.Producer>();
+
+  private onProducerClosed: (() => void) | null = null;
+
   constructor(
     private readonly workerManager: WorkerManager,
     private readonly logger: Logger,
@@ -149,6 +154,11 @@ export class RoomMediaCluster {
     this.activeSpeakerDetector = detector;
   }
 
+  /** Runs once for each producer that closed, on every close path, also while the cluster closes. */
+  setOnProducerClosed(callback: () => void): void {
+    this.onProducerClosed = callback;
+  }
+
   /**
    * Create a WebRTC transport.
    * - Speakers (isProducer=true) → source router
@@ -214,6 +224,19 @@ export class RoomMediaCluster {
   }
 
   /**
+   * Makes a new producer count for `isSending`. Registering does it too, but a producer that
+   * replaces another is registered only after the old one closed: call this before that close.
+   */
+  trackProducer(producer: mediasoup.types.Producer): void {
+    if (producer.closed || this.openProducers.has(producer)) return;
+    this.openProducers.add(producer);
+    producer.observer.on("close", () => {
+      this.openProducers.delete(producer);
+      this.onProducerClosed?.();
+    });
+  }
+
+  /**
    * Register a producer on the source router and pipe it to all
    * existing distribution routers.
    *
@@ -228,6 +251,7 @@ export class RoomMediaCluster {
   ): Promise<void> {
     if (!this.sourceRouter) throw new Error("Cluster not initialized");
 
+    this.trackProducer(producer);
     this.sourceRouter.registerProducer(producer, clientLeg);
     // A dead id left here makes every later distribution router fail to pipe it,
     // and with that every new listener's join. A producer that is already closed
@@ -252,6 +276,7 @@ export class RoomMediaCluster {
   ): Promise<mediasoup.types.Producer | undefined> {
     if (!this.sourceRouter) throw new Error("Cluster not initialized");
 
+    this.trackProducer(producer);
     this.sourceRouter.registerProducer(producer);
     this.videoProducerIds.add(producer.id);
     // observer close fires on every close path, including a bare close();
@@ -275,9 +300,21 @@ export class RoomMediaCluster {
     return previous && !previous.closed ? previous : undefined;
   }
 
-  getVideoProducerIdOf(userId: number): string | null {
+  /** The user's open picture; a paused one counts. */
+  getVideoProducerOf(userId: number): mediasoup.types.Producer | undefined {
     const producer = this.videoProducerByUser.get(userId);
-    return producer && !producer.closed ? producer.id : null;
+    return producer && !producer.closed ? producer : undefined;
+  }
+
+  getVideoProducerIdOf(userId: number): string | null {
+    return this.getVideoProducerOf(userId)?.id ?? null;
+  }
+
+  /** Any open producer of the user: mic, music or picture, muted or not. */
+  isSending(userId: number): boolean {
+    return [...this.openProducers].some(
+      (producer) => !producer.closed && String(producer.appData.userId) === String(userId),
+    );
   }
 
   closeVideoProducerOf(userId: number): boolean {
@@ -670,6 +707,7 @@ export class RoomMediaCluster {
     this.sourceProducerIds.clear();
     this.videoProducerIds.clear();
     this.videoProducerByUser.clear();
+    this.openProducers.clear();
     this.consumerOwnership.clear();
   }
 

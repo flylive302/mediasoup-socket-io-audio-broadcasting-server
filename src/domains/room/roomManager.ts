@@ -32,6 +32,11 @@ import { evictShrunkSeats } from "./seat-shrink-eviction.js";
 import { cancelLuckyNumberRound } from "@src/domains/lucky-number/index.js";
 import { clearVideoPlayerForRoom } from "@src/domains/video-player/index.js";
 import { LivestreamRooms } from "@src/domains/livestream-video/livestream-rooms.js";
+import {
+  hostMediaOf,
+  LivestreamHostAway,
+} from "@src/domains/livestream-video/livestream-host-away.js";
+import { retryAsync } from "@src/shared/retry.js";
 
 interface RoomMovingAway {
   claimReleased: boolean;
@@ -42,6 +47,7 @@ export class RoomManager {
   private readonly rooms = new Map<string, RoomMediaCluster>();
   private readonly stateRepo: RoomStateRepository;
   private readonly livestreamRooms: LivestreamRooms;
+  readonly livestreamHostAway: LivestreamHostAway;
 
   // Track rooms being created to prevent race conditions
   private readonly creatingRooms = new Map<string, Promise<RoomMediaCluster>>();
@@ -82,6 +88,27 @@ export class RoomManager {
         (await this.stateRepo.get(roomId))?.participantCount ?? null,
       isEdge: (roomId) => this.cascadeCoordinator?.isEdgeRoom(roomId) ?? false,
     });
+    this.livestreamHostAway = new LivestreamHostAway(
+      {
+        // Local: after a split, the Room can be live on another box while its Host's old
+        // connection dies on this one.
+        emit: (roomId, event, payload) =>
+          this.io.local.to(roomId).emit(event, payload),
+        hostMedia: (roomId) =>
+          hostMediaOf(this.rooms.get(roomId), this.livestreamHostOf(roomId)),
+        isEdge: (roomId) => this.cascadeCoordinator?.isEdgeRoom(roomId) ?? false,
+        // Past the cache of `isOwner`: a close on a stale answer would wipe the new owner's Room.
+        isOwner: async (roomId) =>
+          !this.roomRegistry ||
+          (await this.roomRegistry.getOwner(roomId)) === config.INSTANCE_ID,
+        // A lost start makes the next box take the live for one that has ended.
+        saveStart: (roomId, startedAt) =>
+          retryAsync(() => this.stateRepo.markLiveStarted(roomId, startedAt)),
+        isMovingAway: (roomId) => this.isMovingAway(roomId),
+        closeRoom: (roomId, reason) => this.closeRoom(roomId, reason),
+      },
+      config.LIVESTREAM_AWAY_TIMEOUT_MS,
+    );
 
     this.workerManager.setOnWorkerDied((pid) => this.handleWorkerDeath(pid));
   }
@@ -456,6 +483,13 @@ export class RoomManager {
 
   stopLivestreamRooms(): void {
     this.livestreamRooms.stopAll();
+    this.livestreamHostAway.stopAll();
+  }
+
+  /** Stops the Room's Livestream timers. Must run before its cluster closes. */
+  private forgetLivestream(roomId: string): void {
+    this.livestreamRooms.close(roomId);
+    this.livestreamHostAway.close(roomId);
   }
 
   // The Host of a Livestream Room this instance hosts; null for an Audio Room.
@@ -555,6 +589,7 @@ export class RoomManager {
       cluster.setActiveSpeakerDetector(detector);
     }
 
+    let liveStarted = false;
     // do NOT register the cluster in `this.rooms` until Redis state
     // and Laravel are initialized. Registering early means a transient Redis or
     // Laravel failure leaves a permanently cached half-initialized "ghost room"
@@ -570,6 +605,7 @@ export class RoomManager {
       // here reset participantCount/seatCount to defaults and reopened the
       // "default" seat-count claim window for the next joiner.
       const existingState = await this.stateRepo.get(roomId);
+      liveStarted = existingState?.liveStartedAt !== undefined;
       if (!existingState) {
         await this.stateRepo.save({
           id: roomId,
@@ -627,6 +663,8 @@ export class RoomManager {
 
     if (facts.kind === "livestream" && facts.ownerId !== null) {
       this.livestreamRooms.open(roomId, facts.ownerId);
+      cluster.setOnProducerClosed(() => this.livestreamHostAway.checkLost(roomId));
+      this.livestreamHostAway.open(roomId, liveStarted);
     }
 
     return cluster;
@@ -691,7 +729,7 @@ export class RoomManager {
           );
           // Even if closeRoom fails, ensure we remove from local map
           this.rooms.delete(roomId);
-          this.livestreamRooms.close(roomId);
+          this.forgetLivestream(roomId);
           this.syncRoomGauge();
         }),
       ),
@@ -735,7 +773,7 @@ export class RoomManager {
 
     logger.info({ roomId, reason }, "Closing room");
 
-    this.livestreamRooms.close(roomId);
+    this.forgetLivestream(roomId);
 
     // stop the HLS broadcast publisher before the cluster (and its
     // plain transports) go away, so no orphaned FFmpeg keeps encoding.
@@ -908,7 +946,7 @@ export class RoomManager {
     // Remove from the map first so a concurrent getRoom() can't hand out a
     // cluster that is mid-teardown.
     this.rooms.delete(roomId);
-    this.livestreamRooms.close(roomId);
+    this.forgetLivestream(roomId);
     this.presenceTracker?.forget(roomId);
     // this path deliberately does NOT release the CAS owner key
     // (it belongs to the real origin), but the cache-only entry for this room

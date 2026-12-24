@@ -15,6 +15,7 @@ import {
 import { produceVideo } from "./video-produce.execute.js";
 import { livestreamEndHandler } from "./livestream-end.handler.js";
 import { livestreamViewersHandler } from "./livestream-viewers.handler.js";
+import { videoPauseHandler, videoResumeHandler } from "./video-pause.handler.js";
 import { videoCloseProducerHandler } from "./video-close-producer.handler.js";
 import { videoSetQualityHandler } from "./video-set-quality.handler.js";
 import { defaultSpatialLayer, videoLayerCount } from "./livestream-quality.js";
@@ -46,8 +47,15 @@ const videoProduceHandler = createHandler(
       roomId,
     );
     if ("refused" in produced) return produced.refused;
+    // It can die during the last Seat check. Announced now, it would never be seen to close,
+    // and a Host who is gone would count as back.
+    if (produced.producer.closed) {
+      produced.displaced?.close();
+      return { success: false, error: Errors.TRANSPORT_NOT_FOUND };
+    }
     // Local only and sender excluded: video never relays across instances.
     socket.local.to(roomId).emit("video:newProducer", newProducerPayload(produced.producer, socket));
+    context.roomManager.livestreamHostAway.pictureStarted(roomId);
     // After the announce, so Viewers switch to the new picture before the old one's close lands.
     produced.displaced?.close();
 
@@ -98,6 +106,8 @@ export const livestreamVideoHandler = (socket: Socket, context: AppContext): voi
   // Always registered; the flag is read inside the GATE so a flag-off client still gets an ack.
   socket.on("video:produce", videoProduceHandler(socket, context));
   socket.on("video:consume", videoConsumeHandler(socket, context));
+  socket.on("video:pause", videoPauseHandler(socket, context));
+  socket.on("video:resume", videoResumeHandler(socket, context));
   socket.on("video:closeProducer", videoCloseProducerHandler(socket, context));
   socket.on("video:setQuality", videoSetQualityHandler(socket, context));
   socket.on("livestream:end", livestreamEndHandler(socket, context));

@@ -634,6 +634,7 @@ async function processJoin(
         roomManager.livestreamHostOf(roomId),
         seats,
         newCount,
+        roomManager.livestreamHostAway.statusOf(roomId),
       )
     : null;
 
@@ -888,7 +889,7 @@ async function joinRoom(
     // paused), so it cannot anchor the offset; without this a phone whose clock
     // is off would land on the wrong second. Flag-gated like the rest.
     ...(config.VIDEO_PLAYER_ENABLED && { serverNow: Date.now() }),
-    // Livestream Rooms only: kind, viewerCount, host. An Audio Room's ack gains no key.
+    // Livestream Rooms only: kind, viewerCount, host, hostLive, hostAway. An Audio Room's ack gains no key.
     ...result.livestream,
   } as HandlerResult;
 }

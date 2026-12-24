@@ -1,11 +1,12 @@
 import type { RoomMediaCluster } from "@src/domains/media/roomMediaCluster.js";
+import type { LivestreamHostStatus } from "./livestream-host-away.js";
 import {
   qualityCeilings,
   videoLayerCount,
   type QualityCeilings,
 } from "./livestream-quality.js";
 
-export interface LivestreamJoinView {
+export interface LivestreamJoinView extends LivestreamHostStatus {
   kind: "livestream";
   viewerCount: number;
   host: {
@@ -26,6 +27,7 @@ export function livestreamJoinView(
   hostUserId: string | null,
   seats: ReadonlyArray<{ seatIndex: number; userId: number }>,
   participantCount: number | null,
+  hostStatus: LivestreamHostStatus,
 ): LivestreamJoinView {
   // The registry forgets the Host only while the Room is closing; room:closed follows.
   const seatZero = seats.find((s) => s.seatIndex === 0);
@@ -46,6 +48,7 @@ export function livestreamJoinView(
     kind: "livestream",
     viewerCount: participantCount ?? 0,
     host: { userId, audioProducerId, videoProducerId },
+    ...hostStatus,
     quality: {
       hostLayers: videoProducer ? videoLayerCount(videoProducer) : null,
       ceilings: qualityCeilings(),

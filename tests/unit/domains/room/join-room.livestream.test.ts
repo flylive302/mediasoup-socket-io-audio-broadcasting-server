@@ -56,6 +56,7 @@ vi.mock("@src/domains/room/room-leave.js", () => ({
 
 import { joinRoomHandler } from "@src/domains/room/handlers/join-room.handler.js";
 import { config } from "@src/config/index.js";
+import type { LivestreamHostStatus } from "@src/domains/livestream-video/livestream-host-away.js";
 
 const HOST_ID = 7;
 const VIEWER_ID = 42;
@@ -84,7 +85,11 @@ function user(id: number, extra: Record<string, unknown> = {}) {
 }
 
 /** A Room already holding `size` other members, on this instance and fleet-wide. */
-function world(kind: "audio" | "livestream" | undefined, size: number) {
+function world(
+  kind: "audio" | "livestream" | undefined,
+  size: number,
+  hostStatus: LivestreamHostStatus = { hostLive: false, hostAway: null },
+) {
   const remoteSockets = Array.from({ length: size }, (_, i) => ({
     id: `remote-${i}`,
     data: { user: user(1000 + i) },
@@ -121,6 +126,7 @@ function world(kind: "audio" | "livestream" | undefined, size: number) {
       getRoom: vi.fn().mockReturnValue(null),
       getOrCreateRoom: vi.fn().mockResolvedValue(cluster),
       livestreamHostOf: vi.fn().mockReturnValue(String(HOST_ID)),
+      livestreamHostAway: { statusOf: () => hostStatus },
       state: {
         get: vi.fn().mockResolvedValue(null),
         save: vi.fn().mockResolvedValue(undefined),
@@ -159,9 +165,14 @@ function world(kind: "audio" | "livestream" | undefined, size: number) {
 async function join(
   kind: "audio" | "livestream" | undefined,
   size: number,
-  opts: { joiner?: ReturnType<typeof user>; redis?: unknown; relay?: unknown } = {},
+  opts: {
+    joiner?: ReturnType<typeof user>;
+    redis?: unknown;
+    relay?: unknown;
+    hostStatus?: LivestreamHostStatus;
+  } = {},
 ) {
-  const w = world(kind, size);
+  const w = world(kind, size, opts.hostStatus);
   if (opts.redis) (w.context as { redis: unknown }).redis = opts.redis;
   if (opts.relay) (w.context as { cascadeRelay: unknown }).cascadeRelay = opts.relay;
   const socket = {
@@ -260,6 +271,16 @@ describe("room:join in a Livestream Room — join cost stays flat", () => {
     });
   });
 
+  it.each<[string, LivestreamHostStatus]>([
+    ["in the preview", { hostLive: false, hostAway: null }],
+    ["live", { hostLive: true, hostAway: null }],
+    ["away", { hostLive: true, hostAway: { since: 1_000, endsAt: 121_000 } }],
+  ])("the ack tells a Host who is %s", async (_n, hostStatus) => {
+    const { ack } = await join("livestream", 3, { hostStatus });
+
+    expect(ack).toMatchObject(hostStatus);
+  });
+
   it("ceilings follow the config, not a hard-coded default", async () => {
     const mutable = config as unknown as Record<string, string>;
     mutable.LIVESTREAM_QUALITY_CEILING_WIFI = "low";
@@ -293,6 +314,8 @@ describe("room:join in an Audio Room — ack and broadcast unchanged", () => {
     expect(ack).not.toHaveProperty("host");
     expect(ack).not.toHaveProperty("quality");
     expect(ack).not.toHaveProperty("livestream");
+    expect(ack).not.toHaveProperty("hostLive");
+    expect(ack).not.toHaveProperty("hostAway");
   });
 });
 
