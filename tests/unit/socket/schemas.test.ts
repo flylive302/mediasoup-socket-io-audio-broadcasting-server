@@ -5,6 +5,7 @@ import {
   transportCreateSchema,
   joinRoomSchema,
   profileSyncSchema,
+  livestreamViewersSchema,
 } from "@src/socket/schemas.js";
 
 describe("Message Schemas", () => {
@@ -247,5 +248,22 @@ describe("Profile sync schema — XP and gender are dropped, never fatal", () =>
 
   it("still passes an explicit null cosmetic id through (unequip)", () => {
     expect(parsedProfile({ frame_id: null })).toEqual({ name: "Ada", frame_id: null });
+  });
+});
+
+describe("livestreamViewersSchema", () => {
+  it.each([{}, { cursor: "1" }, { cursor: "9007199254740991" }])("accepts %j", (extra) => {
+    expect(livestreamViewersSchema.safeParse({ roomId: "7", ...extra }).success).toBe(true);
+  });
+
+  it.each(["", "0", "-1", "+5", "1.5", "1e3", "0x10", " 5", "5\n", "05", "abc", "9007199254740992", 5, null])(
+    "refuses cursor %j",
+    (cursor) => {
+      expect(livestreamViewersSchema.safeParse({ roomId: "7", cursor }).success).toBe(false);
+    },
+  );
+
+  it("refuses a missing roomId", () => {
+    expect(livestreamViewersSchema.safeParse({}).success).toBe(false);
   });
 });

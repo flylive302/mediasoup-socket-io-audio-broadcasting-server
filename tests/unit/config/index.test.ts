@@ -578,3 +578,30 @@ describe("RATE_LIMIT_VIDEO_QUALITY_* (video:setQuality)", () => {
     await expect(import("@src/config/index.js")).rejects.toThrow();
   });
 });
+
+describe("RATE_LIMIT_LIVESTREAM_VIEWERS_* (livestream:viewers)", () => {
+  const original = { ...process.env };
+
+  beforeEach(() => {
+    process.env = { ...REQUIRED_ENV, NODE_ENV: "development", INSTANCE_ID_OVERRIDE: "dev-host" } as NodeJS.ProcessEnv;
+    vi.resetModules();
+  });
+
+  afterEach(() => {
+    process.env = { ...original };
+    vi.resetModules();
+  });
+
+  it("defaults to 20 pages per 10 s when unset or empty", async () => {
+    process.env.RATE_LIMIT_LIVESTREAM_VIEWERS_PER_WINDOW = "";
+    process.env.RATE_LIMIT_LIVESTREAM_VIEWERS_WINDOW_SECONDS = "";
+    const { config } = await import("@src/config/index.js");
+    expect(config.RATE_LIMIT_LIVESTREAM_VIEWERS_PER_WINDOW).toBe(20);
+    expect(config.RATE_LIMIT_LIVESTREAM_VIEWERS_WINDOW_SECONDS).toBe(10);
+  });
+
+  it("refuses zero, which would refuse every page", async () => {
+    process.env.RATE_LIMIT_LIVESTREAM_VIEWERS_PER_WINDOW = "0";
+    await expect(import("@src/config/index.js")).rejects.toThrow();
+  });
+});
