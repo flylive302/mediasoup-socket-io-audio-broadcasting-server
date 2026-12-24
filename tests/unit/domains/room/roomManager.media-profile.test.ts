@@ -78,6 +78,7 @@ function makeRoomManager(
     owner_id: 42,
     max_seats: null,
     kind: "audio",
+    is_private: false,
   }),
 ) {
   const emit = vi.fn();
@@ -109,7 +110,12 @@ function makeRoomManager(
 }
 
 const livestreamRoomData = () =>
-  vi.fn().mockResolvedValue({ owner_id: 42, max_seats: null, kind: "livestream" });
+  vi.fn().mockResolvedValue({
+    owner_id: 42,
+    max_seats: null,
+    kind: "livestream",
+    is_private: false,
+  });
 
 describe("RoomManager builds each Room's cluster from its Laravel kind", () => {
   let rm: RoomManager | undefined;
@@ -175,6 +181,28 @@ describe("RoomManager builds each Room's cluster from its Laravel kind", () => {
 
     expect(clusterProfiles[0]).toBe(AUDIO_ROOM_MEDIA_PROFILE);
     expect(rm.livestreamHostOf(ROOM)).toBeNull();
+  });
+
+  it("flag on, a private Livestream Room: one Laravel read gives both facts", async () => {
+    flags.LIVESTREAM_VIDEO_ENABLED = true;
+    const h = makeRoomManager(
+      vi.fn().mockResolvedValue({
+        owner_id: 42,
+        max_seats: null,
+        kind: "livestream",
+        is_private: true,
+      }),
+    );
+    rm = h.rm;
+
+    await rm.getOrCreateRoom(ROOM);
+
+    expect(h.getRoomData).toHaveBeenCalledTimes(1);
+    expect(rm.livestreamHostOf(ROOM)).toBe("42");
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    expect((rm as any).stateRepo.save).toHaveBeenCalledWith(
+      expect.objectContaining({ isPrivate: true }),
+    );
   });
 
   it("closeRoom forgets the Livestream Room", async () => {

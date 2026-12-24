@@ -38,6 +38,7 @@ vi.mock("@src/config/index.js", () => ({
     LIVESTREAM_ENTRY_MAX_PER_SEC: 2,
     LIVESTREAM_QUALITY_CEILING_WIFI: "high",
     LIVESTREAM_QUALITY_CEILING_CELLULAR: "low",
+    LIVESTREAM_PRIVATE_VIEWER_CAP: 3,
   },
 }));
 
@@ -55,6 +56,7 @@ vi.mock("@src/domains/room/room-leave.js", () => ({
 }));
 
 import { joinRoomHandler } from "@src/domains/room/handlers/join-room.handler.js";
+import { performRoomLeave } from "@src/domains/room/room-leave.js";
 import { config } from "@src/config/index.js";
 import type { LivestreamHostStatus } from "@src/domains/livestream-video/livestream-host-away.js";
 
@@ -119,7 +121,10 @@ function world(
   const context = {
     io: {
       in: vi.fn().mockReturnValue({ fetchSockets }),
-      sockets: { sockets: new Map() },
+      sockets: {
+        sockets: new Map(),
+        adapter: { rooms: new Map([[ROOM, new Set(remoteSockets.map((s) => s.id))]]) },
+      },
     },
     roomManager: {
       isMovingAway: () => false,
@@ -137,6 +142,7 @@ function world(
       getClient: vi.fn().mockReturnValue(null),
       setClientRoom: vi.fn(),
       getClientsInRoom: vi.fn().mockReturnValue(localClients),
+      getSocketIdsByUserInRoom: vi.fn().mockReturnValue([]),
       removeClient: vi.fn(),
     },
     seatRepository: {
@@ -170,9 +176,22 @@ async function join(
     redis?: unknown;
     relay?: unknown;
     hostStatus?: LivestreamHostStatus;
+    /** The stored state of the Room; absent = no state. */
+    state?: Record<string, unknown>;
+    /** Sockets of the joiner already in this Room. */
+    ownSockets?: string[];
+    /** The Room this socket is in now. */
+    priorRoomId?: string;
   } = {},
 ) {
   const w = world(kind, size, opts.hostStatus);
+  if (opts.state) w.context.roomManager.state.get.mockResolvedValue(opts.state);
+  if (opts.ownSockets) {
+    w.context.clientManager.getSocketIdsByUserInRoom.mockReturnValue(opts.ownSockets);
+  }
+  if (opts.priorRoomId) {
+    w.context.clientManager.getClient.mockReturnValue({ roomId: opts.priorRoomId });
+  }
   if (opts.redis) (w.context as { redis: unknown }).redis = opts.redis;
   if (opts.relay) (w.context as { cascadeRelay: unknown }).cascadeRelay = opts.relay;
   const socket = {
@@ -189,7 +208,7 @@ async function join(
   });
   // The role lookup runs on a deferred promise; let it settle before asserting it never ran.
   await new Promise((r) => setTimeout(r, 0));
-  return { ack, ...w };
+  return { ack, socket, ...w };
 }
 
 function roomUserJoinedEmits() {
@@ -495,5 +514,110 @@ describe("room:join in an Audio Room — no livestream:entry", () => {
       userId: VIEWER_ID,
       user: { id: VIEWER_ID, entry_animation_id: 11, slides_id: 5 },
     });
+  });
+});
+
+describe("room:join in a private Livestream Room — the Viewer cap (3)", () => {
+  const CAP = 3;
+  /** The cap of Viewers plus the Host. */
+  const FULL = CAP + 1;
+  const stateOf = (isPrivate?: boolean) => ({
+    id: ROOM,
+    seatCount: 1,
+    seatCountSource: "laravel",
+    ...(isPrivate !== undefined && { isPrivate }),
+  });
+
+  beforeEach(() => {
+    emitToRoomMock.mockClear();
+    loggerMock.info.mockClear();
+    vi.mocked(performRoomLeave).mockClear();
+  });
+
+  it.each([FULL, FULL + 50])("with %i sockets in: refused with room_full and the cap", async (size) => {
+    const { ack, context, socket } = await join("livestream", size, { state: stateOf(true) });
+
+    expect(ack).toEqual({ success: false, error: "room_full", cap: CAP });
+    expect(socket.join).not.toHaveBeenCalled();
+    expect(context.roomManager.state.adjustParticipantCount).not.toHaveBeenCalled();
+    expect(context.userRoomRepository.setUserRoom).not.toHaveBeenCalled();
+    expect(emitToRoomMock).not.toHaveBeenCalled();
+    expect(loggerMock.info).toHaveBeenCalledWith(
+      expect.objectContaining({ roomId: ROOM, userId: VIEWER_ID, cap: CAP }),
+      expect.stringContaining("room:join rejected"),
+    );
+  });
+
+  it("one place left: let in", async () => {
+    const { ack, socket } = await join("livestream", FULL - 1, { state: stateOf(true) });
+
+    expect(ack.success).toBe(true);
+    expect(socket.join).toHaveBeenCalledWith(ROOM);
+  });
+
+  it("a stored participantCount that is too high refuses nobody", async () => {
+    const { ack } = await join("livestream", 1, {
+      state: { ...stateOf(true), participantCount: 500 },
+    });
+
+    expect(ack.success).toBe(true);
+  });
+
+  it("the Host always gets in", async () => {
+    const { ack } = await join("livestream", FULL + 50, {
+      state: stateOf(true),
+      joiner: user(HOST_ID),
+    });
+
+    expect(ack.success).toBe(true);
+  });
+
+  it("a user who still has a socket in the Room gets in", async () => {
+    const { ack } = await join("livestream", FULL + 50, {
+      state: stateOf(true),
+      ownSockets: ["old-socket"],
+    });
+
+    expect(ack.success).toBe(true);
+  });
+
+  it.each([
+    ["a public Livestream Room", "livestream" as const, stateOf(false)],
+    ["a Livestream Room with no stored fact", "livestream" as const, stateOf()],
+    ["a Livestream Room with no state", "livestream" as const, undefined],
+    ["a private Audio Room", "audio" as const, stateOf(true)],
+    ["a private Room without a kind", undefined, stateOf(true)],
+  ])("%s has no cap", async (_name, kind, state) => {
+    const { ack } = await join(kind, FULL + 50, state ? { state } : {});
+
+    expect(ack.success).toBe(true);
+  });
+
+  it("a refused user keeps the Room they are in", async () => {
+    const { ack, context } = await join("livestream", FULL, {
+      state: stateOf(true),
+      priorRoomId: "old-room",
+    });
+
+    expect(ack.error).toBe("room_full");
+    expect(performRoomLeave).not.toHaveBeenCalled();
+    expect(context.clientManager.setClientRoom).not.toHaveBeenCalled();
+  });
+
+  it("a user who gets in leaves the Room they were in, as before", async () => {
+    const { ack, context } = await join("livestream", FULL - 1, {
+      state: stateOf(true),
+      priorRoomId: "old-room",
+    });
+
+    expect(ack.success).toBe(true);
+    expect(performRoomLeave).toHaveBeenCalledTimes(1);
+    expect(context.clientManager.setClientRoom).toHaveBeenCalledWith("socket-self", ROOM);
+  });
+
+  it("reads the Room's state once per join", async () => {
+    const { context } = await join("livestream", 1, { state: stateOf(true) });
+
+    expect(context.roomManager.state.get).toHaveBeenCalledTimes(1);
   });
 });

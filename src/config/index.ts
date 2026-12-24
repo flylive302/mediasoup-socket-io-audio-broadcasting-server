@@ -218,6 +218,11 @@ const configSchema = z.object({
     (v) => (v === "" || v === undefined ? undefined : v),
     z.coerce.number().int().positive().max(2 ** 31 - 1).default(120_000),
   ),
+  // Viewers in one private Livestream Room, which stays on WebRTC at any size (ADR 0072).
+  LIVESTREAM_PRIVATE_VIEWER_CAP: z.preprocess(
+    (v) => (v === "" || v === undefined ? undefined : v),
+    z.coerce.number().int().positive().default(300),
+  ),
   // picks ~1 per 300 ms per (sender, room); FE coalesces taps.
   RATE_LIMIT_LUCKY_NUMBER_PICKS_PER_WINDOW: z.coerce.number().default(1),
   RATE_LIMIT_LUCKY_NUMBER_PICKS_WINDOW_SECONDS: z.coerce.number().default(0.3),

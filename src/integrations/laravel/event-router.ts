@@ -64,6 +64,13 @@ interface ForceDisconnectPayload {
   blocked_reason?: string | null;
 }
 
+// null = the event says nothing usable about the lock.
+function isPrivateFromRoomType(type: unknown): boolean | null {
+  if (type === "private") return true;
+  if (type === "public") return false;
+  return null;
+}
+
 export class EventRouter {
   /** Records app-scope slides so late joiners can replay them (see room:join). */
   private readonly activeAppSlides: ActiveAppSlidesRepository;
@@ -627,40 +634,44 @@ export class EventRouter {
   ): void {
     if (!this.roomStateRepo) return;
 
-    const room = payload.room as { max_seats?: number } | undefined;
+    const room = payload.room as { max_seats?: number; type?: unknown } | undefined;
     const maxSeats = room?.max_seats;
-    if (
-      typeof maxSeats !== "number" ||
-      maxSeats < 1 ||
-      maxSeats > config.MAX_SEAT_COUNT
-    ) {
+    const seatsValid =
+      typeof maxSeats === "number" &&
+      maxSeats >= 1 &&
+      maxSeats <= config.MAX_SEAT_COUNT;
+    if (!seatsValid) {
       this.logger.warn(
         { roomId, maxSeats, max: config.MAX_SEAT_COUNT },
         "Rejected out-of-bounds maxSeats from room.updated",
       );
-      return;
     }
+    const isPrivate = isPrivateFromRoomType(room?.type);
+    if (!seatsValid && isPrivate === null) return;
 
     // GATE: a `room.updated` older than the state already applied must not be
     // replayed. The shrink branch below evicts real occupants from their seats,
     // so a stale copy arriving after a newer one does not merely write a wrong
     // number — it throws people out of seats they legitimately hold.
     this.acceptsOrder(ROOM_UPDATED_VERSION_KEY(roomId), versionMs)
-      .then((fresh) => {
+      .then(async (fresh) => {
         if (!fresh) {
           metrics.laravelEventsStaleRejected.inc({
             event_type: RELAY_EVENTS.room.ROOM_UPDATED,
           });
           this.logger.info(
-            { roomId, maxSeats, versionMs },
+            { roomId, maxSeats, isPrivate, versionMs },
             "Stale room.updated ignored — newer room state already applied",
           );
           return;
         }
-        return this.applyRoomSeatCount(roomId, maxSeats);
+        // Seats first: that path writes the whole state back, and every box runs it,
+        // so a lock written earlier could be undone by an old copy.
+        if (seatsValid) await this.applyRoomSeatCount(roomId, maxSeats);
+        if (isPrivate !== null) await this.applyRoomPrivate(roomId, isPrivate);
       })
       .catch((err) => {
-        // Distinct from applyRoomSeatCount's own catch: that one swallows every
+        // Distinct from the catches of the two writes: those swallow every
         // failure of the write itself, so anything reaching here came from the
         // ordering guard.
         reactError(err, { roomId }, "room.updated ordering guard failed", {
@@ -703,6 +714,16 @@ export class EventRouter {
           logger: this.logger,
         });
       });
+  }
+
+  private async applyRoomPrivate(roomId: string, isPrivate: boolean): Promise<void> {
+    try {
+      await this.roomStateRepo!.setPrivate(roomId, isPrivate);
+    } catch (err) {
+      reactError(err, { roomId }, "Failed to sync the Room's private flag from room.updated", {
+        logger: this.logger,
+      });
+    }
   }
 
   /**

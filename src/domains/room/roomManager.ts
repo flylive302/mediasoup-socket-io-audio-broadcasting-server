@@ -8,17 +8,14 @@ import { RoomMediaCluster } from "@src/domains/media/roomMediaCluster.js";
 import { selectRoomMediaProfile } from "@src/domains/media/room-media-profile.js";
 import type { ClientLegHandle } from "@src/domains/media/routerManager.js";
 import { RoomStateRepository } from "./roomState.js";
-import {
-  LaravelClient,
-  type RoomKind,
-} from "@src/integrations/laravelClient.js";
+import { LaravelClient } from "@src/integrations/laravelClient.js";
 import { ActiveSpeakerDetector } from "@src/domains/media/activeSpeaker.js";
 import type { SeatRepository } from "@src/domains/seat/seat.repository.js";
 import {
   clearRoomOwner,
   primeRoomOwner,
 } from "@src/domains/seat/seat.owner.js";
-import { fetchRoomFacts } from "@src/integrations/laravel/room-facts.js";
+import { fetchRoomFacts, type RoomFacts } from "@src/integrations/laravel/room-facts.js";
 import { config } from "@src/config/index.js";
 import type { CascadeCoordinator } from "@src/domains/cascade/cascade-coordinator.js";
 import type { CascadeRelay } from "@src/domains/cascade/cascade-relay.js";
@@ -37,6 +34,15 @@ import {
   LivestreamHostAway,
 } from "@src/domains/livestream-video/livestream-host-away.js";
 import { retryAsync } from "@src/shared/retry.js";
+
+type ResolvedRoomFacts = Omit<RoomFacts, "ownerId"> & { ownerId: string | null };
+
+// No Laravel answer: serve an Audio Room and leave a stored private flag alone.
+const UNKNOWN_ROOM_FACTS: Readonly<ResolvedRoomFacts> = {
+  kind: "audio",
+  ownerId: null,
+  isPrivate: null,
+};
 
 interface RoomMovingAway {
   claimReleased: boolean;
@@ -616,7 +622,13 @@ export class RoomManager {
           mode: "interactive", // every Room starts interactive; flips at the Listener threshold
           createdAt: Date.now(),
           lastActivityAt: Date.now(),
+          ...(facts.isPrivate !== null && { isPrivate: facts.isPrivate }),
         });
+      } else if (facts.isPrivate !== null) {
+        // A failure here must not tear down a Room that is already live.
+        await this.stateRepo
+          .setPrivate(roomId, facts.isPrivate)
+          .catch((err) => reactError(err, { roomId }, "Failed to refresh the Room's private flag"));
       }
 
       // 4. Notify Laravel Live (including hosting info for cross-region cascade)
@@ -673,11 +685,9 @@ export class RoomManager {
   // Flag off: no Laravel call at all, so an Audio Room is created exactly as
   // before. Flag on: a failed lookup degrades to an Audio Room, never fails
   // room creation.
-  private async resolveRoomFacts(
-    roomId: string,
-  ): Promise<{ kind: RoomKind; ownerId: string | null }> {
+  private async resolveRoomFacts(roomId: string): Promise<ResolvedRoomFacts> {
     if (!config.LIVESTREAM_VIDEO_ENABLED) {
-      return { kind: "audio", ownerId: null };
+      return UNKNOWN_ROOM_FACTS;
     }
     try {
       const facts = await fetchRoomFacts(roomId, this.laravelClient);
@@ -692,7 +702,7 @@ export class RoomManager {
       } catch {
         // A throwing logger must not turn this fail-open path into a failed create.
       }
-      return { kind: "audio", ownerId: null };
+      return UNKNOWN_ROOM_FACTS;
     }
   }
 

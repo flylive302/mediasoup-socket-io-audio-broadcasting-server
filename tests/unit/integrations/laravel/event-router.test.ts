@@ -1024,6 +1024,193 @@ describe("EventRouter", () => {
     });
   });
 
+  describe("room.updated tells whether the Room is private", () => {
+    /** Holds a state like Redis does: a full save overwrites, setPrivate patches. */
+    function createStatefulRepo(stored: Record<string, unknown> | null) {
+      let state = stored;
+      return {
+        current: () => state,
+        get: vi.fn(async () => (state ? { ...state } : null)),
+        save: vi.fn(async (next: Record<string, unknown>) => {
+          state = { ...next };
+        }),
+        setPrivate: vi.fn(async (_roomId: string, isPrivate: boolean) => {
+          if (state) state = { ...state, isPrivate };
+        }),
+      };
+    }
+
+    const stored = (extra: Record<string, unknown> = {}) => ({
+      id: "99",
+      participantCount: 3,
+      seatCount: 15,
+      seatCountSource: "laravel",
+      ...extra,
+    });
+
+    /** Exactly what the backend's UpdateRoomAction sends. */
+    const payload = (room: Record<string, unknown> = {}) => ({
+      room_id: 99,
+      updated_fields: ["type", "password"],
+      room: {
+        id: 99,
+        name: "Room",
+        background: null,
+        primary_color: "#112233",
+        type: "private",
+        is_password_protected: true,
+        max_seats: 15,
+        ...room,
+      },
+      updated_by: 7,
+    });
+
+    function setup(state: Record<string, unknown> | null, accepted = true) {
+      const redis = {
+        set: vi.fn().mockResolvedValue("OK"),
+        eval: vi.fn().mockResolvedValue(accepted ? 1 : 0),
+      };
+      const stateRepo = createStatefulRepo(state);
+      const roomManager = { evictShrunkSeats: vi.fn().mockResolvedValue(undefined) };
+      const localRouter = new EventRouter(
+        io, repo, clientManager, logger, redis as any, stateRepo as any, undefined, roomManager as any,
+      );
+      const send = async (body: Record<string, unknown>) => {
+        const result = await localRouter.route(
+          createEvent({ event: RELAY_EVENTS.room.ROOM_UPDATED, room_id: 99, payload: body }),
+        );
+        await flushPromises();
+        await flushPromises();
+        return result;
+      };
+      return { redis, stateRepo, roomManager, send };
+    }
+
+    it.each([
+      ["private", true],
+      ["public", false],
+    ])("type %s is stored as isPrivate %s, with the seat count unchanged", async (type, isPrivate) => {
+      const { stateRepo, send } = setup(stored({ isPrivate: !isPrivate }));
+
+      await send(payload({ type }));
+
+      expect(stateRepo.current()).toEqual(stored({ isPrivate }));
+      expect(stateRepo.save).not.toHaveBeenCalled();
+    });
+
+    it("one event can change the seat count and the lock: neither undoes the other", async () => {
+      const { stateRepo, send } = setup(stored());
+
+      await send(payload({ max_seats: 20 }));
+
+      expect(stateRepo.current()).toEqual(stored({ seatCount: 20, isPrivate: true }));
+    });
+
+    it.each([0, 31, "15", null, undefined])(
+      "a bad max_seats (%o) keeps its warning and does not stop the lock",
+      async (max_seats) => {
+        const { stateRepo, send } = setup(stored());
+
+        await send(payload({ max_seats }));
+
+        expect(stateRepo.current()).toEqual(stored({ isPrivate: true }));
+        expect(logger.warn).toHaveBeenCalledWith(
+          expect.objectContaining({ roomId: "99", maxSeats: max_seats }),
+          "Rejected out-of-bounds maxSeats from room.updated",
+        );
+      },
+    );
+
+    it.each([undefined, null, "", "PRIVATE", "hidden", 1, true])(
+      "an absent or unknown type (%o) leaves the lock alone and still syncs the seats",
+      async (type) => {
+        const { stateRepo, send } = setup(stored({ isPrivate: true }));
+
+        await send(payload({ type, max_seats: 20 }));
+
+        expect(stateRepo.setPrivate).not.toHaveBeenCalled();
+        expect(stateRepo.current()).toEqual(stored({ seatCount: 20, isPrivate: true }));
+      },
+    );
+
+    it.each([
+      ["no room", {}],
+      ["a null room", { room: null }],
+      ["both fields bad", { room: { type: "hidden", max_seats: 0 } }],
+    ])("%s: changes nothing and claims no version", async (_name, body) => {
+      const { redis, stateRepo, send } = setup(stored({ isPrivate: true }));
+
+      await expect(send(body)).resolves.toMatchObject({ delivered: true });
+
+      expect(stateRepo.current()).toEqual(stored({ isPrivate: true }));
+      expect(redis.eval).not.toHaveBeenCalled();
+    });
+
+    it("a stale event changes nothing", async () => {
+      const { stateRepo, send } = setup(stored({ isPrivate: true }), false);
+
+      await send(payload({ type: "public", max_seats: 20 }));
+
+      expect(stateRepo.current()).toEqual(stored({ isPrivate: true }));
+      expect(metrics.laravelEventsStaleRejected.inc).toHaveBeenCalledTimes(1);
+    });
+
+    it("asks for the order once per event, for both fields together", async () => {
+      const { redis, send } = setup(stored());
+
+      await send(payload({ max_seats: 20 }));
+
+      expect(redis.eval).toHaveBeenCalledTimes(1);
+    });
+
+    it("a failed seat write does not stop the lock", async () => {
+      const { stateRepo, send } = setup(stored());
+      stateRepo.save.mockRejectedValue(new Error("redis down"));
+
+      await send(payload({ max_seats: 20 }));
+
+      expect(stateRepo.current()).toEqual(stored({ isPrivate: true }));
+    });
+
+    it("a failed lock write is logged and never fails routing", async () => {
+      const { stateRepo, send } = setup(stored());
+      stateRepo.setPrivate.mockRejectedValue(new Error("redis down"));
+
+      await expect(send(payload())).resolves.toMatchObject({ delivered: true });
+
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.objectContaining({ roomId: "99" }),
+        "Failed to sync the Room's private flag from room.updated",
+      );
+    });
+
+    it("a Room that is not live gets no state", async () => {
+      const { stateRepo, send } = setup(null);
+
+      await send(payload());
+
+      expect(stateRepo.current()).toBeNull();
+    });
+
+    it("locking a full Room removes nobody", async () => {
+      const members = Array.from({ length: 400 }, (_, i) => `s${i}`);
+      const socket = { leave: vi.fn(), disconnect: vi.fn(), emit: vi.fn() };
+      for (const id of members) io.sockets.sockets.set(id, socket);
+      io.sockets.adapter.rooms.set("99", new Set(members));
+      const { roomManager, send } = setup(stored());
+
+      await send(payload());
+
+      expect(io.sockets.adapter.rooms.get("99").size).toBe(400);
+      expect(io.in).not.toHaveBeenCalled();
+      expect(socket.leave).not.toHaveBeenCalled();
+      expect(socket.disconnect).not.toHaveBeenCalled();
+      expect(clientManager.removeClient).not.toHaveBeenCalled();
+      expect(roomManager.evictShrunkSeats).not.toHaveBeenCalled();
+      expect(io._emitFn.mock.calls.map((c: unknown[]) => c[0])).toEqual(["room.updated"]);
+    });
+  });
+
   // ─── ADR 0017 / msab-join-gates 02: room-block Redis mirror ────
   //
   // This is the missing half of the cross-service contract. The Laravel side

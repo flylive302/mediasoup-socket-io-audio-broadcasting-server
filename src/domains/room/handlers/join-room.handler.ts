@@ -25,6 +25,10 @@ import { getVideoPlayerState } from "@src/domains/video-player/index.js";
 import { livestreamJoinView } from "@src/domains/livestream-video/livestream-join.js";
 import { announceLivestreamEntry } from "@src/domains/livestream-video/livestream-entry.js";
 import {
+  assertPrivateRoomHasPlace,
+  RoomFullError,
+} from "@src/domains/livestream-video/livestream-private-cap.gate.js";
+import {
   resolveJoinerRoomRole,
   roomRoleFor,
   type RoomRole,
@@ -280,7 +284,7 @@ async function processJoin(
   // Resolved BEFORE any seat reads below so the whole join (edge snapshot,
   // getSeats, response) uses the authoritative count, and BEFORE
   // adjustParticipantCount so the get→save here can't lose its update.
-  const seatCount = await resolveAuthoritativeSeatCount(
+  const { seatCount, isPrivate } = await resolveJoinState(
     roomId,
     requestedSeatCount,
     context,
@@ -306,6 +310,8 @@ async function processJoin(
   // still holding its seat, its participant count never decremented.
   assertNotAbandoned(op);
   const userId = socket.data.user.id;
+  // Before the prior Room is left: a refused user stays where they are.
+  if (isLivestream && isPrivate) assertPrivateRoomHasPlace(roomId, userId, context);
   const priorRoomId = clientManager.getClient(socket.id)?.roomId;
   if (priorRoomId && priorRoomId !== roomId) {
     logger.info(
@@ -661,7 +667,7 @@ async function processJoin(
 }
 
 /**
- * resolve the seat count this join must use.
+ * resolve the seat count this join must use, and whether the Room is private.
  *
  * Rules:
  *  - No room state (degraded/racing create): the payload is the only signal.
@@ -672,19 +678,20 @@ async function processJoin(
  *    room state is authoritative; a mismatching payload is logged for
  *    stale-client observability and NEVER applied.
  */
-async function resolveAuthoritativeSeatCount(
+async function resolveJoinState(
   roomId: string,
   requestedSeatCount: number,
   context: AppContext,
-): Promise<number> {
+): Promise<{ seatCount: number; isPrivate: boolean }> {
   const state = await context.roomManager.state.get(roomId);
-  if (!state) return requestedSeatCount;
+  if (!state) return { seatCount: requestedSeatCount, isPrivate: false };
+  const isPrivate = state.isPrivate === true;
 
   if (state.seatCountSource === "default") {
     state.seatCount = requestedSeatCount;
     state.seatCountSource = "client";
     await context.roomManager.state.save(state);
-    return requestedSeatCount;
+    return { seatCount: requestedSeatCount, isPrivate };
   }
 
   if (state.seatCount !== requestedSeatCount) {
@@ -698,7 +705,7 @@ async function resolveAuthoritativeSeatCount(
       "Joiner seatCount mismatch ignored — room state is authoritative",
     );
   }
-  return state.seatCount;
+  return { seatCount: state.seatCount, isPrivate };
 }
 
 // REACT
@@ -855,6 +862,13 @@ async function joinRoom(
         "room:join deferred — room owner hand-over in progress",
       );
       return { success: false, error: Errors.ROOM_HANDOVER } as HandlerResult;
+    }
+    if (err instanceof RoomFullError) {
+      logger.info(
+        { roomId: payload.roomId, userId, cap: err.cap },
+        "room:join rejected — private Livestream Room is full",
+      );
+      return { success: false, error: Errors.ROOM_FULL, cap: err.cap } as HandlerResult;
     }
     throw err;
   }

@@ -205,7 +205,12 @@ export function opusRtpParameters(): mediasoup.types.RtpParameters {
 
 // ─── World: clusters, fake sockets, context ─────────────────────────
 
-type RoomData = { owner_id: number; max_seats: number | null; kind: RoomKind };
+type RoomData = {
+  owner_id: number;
+  max_seats: number | null;
+  kind: RoomKind;
+  is_private: boolean | null;
+};
 type GetRoomData = (roomId: string) => Promise<RoomData>;
 type GetGoLiveVerdict = (
   roomId: string,
@@ -270,6 +275,7 @@ export function createWorld({ awayTimeoutMs = 120_000 } = {}): World {
         owner_id: owner,
         max_seats: null,
         kind: clusters.get(roomId)?.kind ?? "audio",
+        is_private: false,
       };
     }),
     getGoLiveVerdict: vi.fn<GetGoLiveVerdict>(async () => {
