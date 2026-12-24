@@ -19,32 +19,47 @@ vi.mock("@src/infrastructure/metrics.js", () => ({
 import { livestreamViewersHandler } from "@src/domains/livestream-video/livestream-viewers.handler.js";
 import { clearRoomOwner } from "@src/domains/seat/seat.owner.js";
 import { Errors } from "@src/shared/errors.js";
+import type { PublicUser } from "@src/shared/public-user.js";
 
 const ROOM = "room-1";
 const HOST_ID = 42;
 
-interface Row {
-  userId: number;
-  name: string;
-  avatar: string | null;
-}
 interface Ack {
   success: boolean;
   error?: string;
-  viewers: Row[];
+  viewers: PublicUser[];
   nextCursor: string | null;
 }
 type FakeSocket = { data: { user?: Record<string, unknown> } };
 
+const shown = (id: number) => ({
+  id,
+  name: `User ${id}`,
+  signature: "hello",
+  avatar: `https://cdn.example.com/${id}.jpg`,
+  frame_id: 1,
+  chat_bubble_id: 2,
+  entry_animation_id: 3,
+  data_card_id: 4,
+  mice_wave_id: 5,
+  slides_id: 6,
+  gender: 2,
+  country: "PK",
+  wealth_xp: "1200",
+  charm_xp: "340",
+  vip_level: 3,
+  date_of_birth: "1999-04-02",
+  equipped_badges: [{ slot_position: 1, badge_id: 11, image_url: null }],
+});
 const member = (id: number, over: Record<string, unknown> = {}): FakeSocket => ({
   data: {
     user: {
-      id,
-      name: `User ${id}`,
-      avatar: `https://cdn.example.com/${id}.jpg`,
+      ...shown(id),
       email: `${id}@example.com`,
       phone: "+100000",
       coins: "999",
+      diamonds: "55",
+      is_vip: true,
       ...over,
     },
   },
@@ -110,7 +125,7 @@ async function walk(world: ReturnType<typeof makeContext>, betweenPages: (page: 
   let cursor: string | undefined;
   for (;;) {
     const ack = await list(world, cursor);
-    pages.push(ack.viewers.map((v) => v.userId));
+    pages.push(ack.viewers.map((v) => v.id));
     if (ack.nextCursor === null) return pages;
     cursor = ack.nextCursor;
     betweenPages(pages.length);
@@ -128,26 +143,51 @@ describe("livestream:viewers — the list", () => {
   it("answers the Host with one row per Viewer, the Host left out", async () => {
     const ack = await list(makeContext({ local: [member(9), host, member(3), member(9)] }));
 
-    expect(ack).toEqual({
+    expect(ack).toStrictEqual({
       success: true,
-      viewers: [
-        { userId: 3, name: "User 3", avatar: "https://cdn.example.com/3.jpg" },
-        { userId: 9, name: "User 9", avatar: "https://cdn.example.com/9.jpg" },
-      ],
+      viewers: [shown(3), shown(9)],
       nextCursor: null,
     });
   });
 
-  it("gives a row exactly userId, name and avatar", async () => {
-    const ack = await list(makeContext({ local: [host, member(3)] }));
+  it("gives a row the user object of room:userJoined, without contact or wallet data", async () => {
+    const [row] = (await list(makeContext({ local: [host, member(3)] }))).viewers;
 
-    expect(Object.keys(ack.viewers[0]!).sort()).toEqual(["avatar", "name", "userId"]);
+    expect(Object.keys(row!).sort()).toEqual([
+      "avatar",
+      "charm_xp",
+      "chat_bubble_id",
+      "country",
+      "data_card_id",
+      "date_of_birth",
+      "entry_animation_id",
+      "equipped_badges",
+      "frame_id",
+      "gender",
+      "id",
+      "mice_wave_id",
+      "name",
+      "signature",
+      "slides_id",
+      "vip_level",
+      "wealth_xp",
+    ]);
+    for (const secret of ["email", "phone", "coins", "diamonds"]) {
+      expect(row).not.toHaveProperty(secret);
+    }
   });
 
-  it.each([null, "", undefined])("sends photo %j as null", async (avatar) => {
-    const ack = await list(makeContext({ local: [host, member(3, { avatar })] }));
+  it.each([
+    ["vip_level", 0],
+    ["date_of_birth", null],
+    ["equipped_badges", []],
+  ])("still gives a row for a user object that lacks %s", async (key, filled) => {
+    const partial = member(3);
+    delete partial.data.user![key];
 
-    expect(ack.viewers).toEqual([{ userId: 3, name: "User 3", avatar: null }]);
+    const ack = await list(makeContext({ local: [host, partial] }));
+
+    expect(ack.viewers).toStrictEqual([{ ...shown(3), [key]: filled }]);
   });
 
   it("still answers after the video flag was flipped off mid-live", async () => {
@@ -208,7 +248,7 @@ describe("livestream:viewers — where the sockets are read", () => {
   it("affinity on with local Viewers: no fleet read", async () => {
     const world = makeContext({ local: [host, member(3)], fleet: [host, member(3), member(4)] });
 
-    expect((await list(world)).viewers.map((v) => v.userId)).toEqual([3]);
+    expect((await list(world)).viewers.map((v) => v.id)).toEqual([3]);
     expect(world.fetchFleet).not.toHaveBeenCalled();
   });
 
@@ -222,20 +262,20 @@ describe("livestream:viewers — where the sockets are read", () => {
   it("affinity on with only the Host local: reads the fleet", async () => {
     const world = makeContext({ local: [host], fleet: [host, member(4)] });
 
-    expect((await list(world)).viewers.map((v) => v.userId)).toEqual([4]);
+    expect((await list(world)).viewers.map((v) => v.id)).toEqual([4]);
   });
 
   it("affinity on, local read fails: reads the fleet", async () => {
     const world = makeContext({ local: new Error("adapter"), fleet: [host, member(4)] });
 
-    expect((await list(world)).viewers.map((v) => v.userId)).toEqual([4]);
+    expect((await list(world)).viewers.map((v) => v.id)).toEqual([4]);
   });
 
   it("affinity off: always reads the fleet", async () => {
     flags.AFFINITY_ENABLED = false;
     const world = makeContext({ local: [host, member(3)], fleet: [host, member(3), member(4)] });
 
-    expect((await list(world)).viewers.map((v) => v.userId)).toEqual([3, 4]);
+    expect((await list(world)).viewers.map((v) => v.id)).toEqual([3, 4]);
     expect(world.fetchLocal).not.toHaveBeenCalled();
   });
 
@@ -243,7 +283,7 @@ describe("livestream:viewers — where the sockets are read", () => {
     const bare = [{ data: {} }, { data: undefined }] as unknown as FakeSocket[];
     const world = makeContext({ local: [host], fleet: [...bare, member(4)] });
 
-    expect((await list(world)).viewers.map((v) => v.userId)).toEqual([4]);
+    expect((await list(world)).viewers.map((v) => v.id)).toEqual([4]);
   });
 });
 

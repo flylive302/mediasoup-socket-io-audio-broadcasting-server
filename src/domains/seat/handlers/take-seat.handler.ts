@@ -9,6 +9,7 @@ import { config } from "@src/config/index.js";
 import { logger } from "@src/infrastructure/logger.js";
 import type { AppContext } from "@src/context.js";
 import { reactError } from "@src/shared/react-error.js";
+import { publicUser, type PublicUser } from "@src/shared/public-user.js";
 
 export const takeSeatHandler = createHandler(
   "seat:take",
@@ -163,7 +164,7 @@ async function resolveOccupant(
   seatIndex: number;
   userId: number;
   isMuted: boolean;
-  user: Record<string, unknown> | null;
+  user: PublicUser | null;
 } | null> {
   try {
     const seats = await context.seatRepository.getSeats(roomId, seatCount);
@@ -185,27 +186,7 @@ async function resolveOccupant(
       seatIndex,
       userId: Number(seat.userId),
       isMuted: seat.muted,
-      user: u
-        ? {
-            id: u.id,
-            name: u.name,
-            signature: u.signature,
-            avatar: u.avatar,
-            frame_id: u.frame_id,
-            chat_bubble_id: u.chat_bubble_id,
-            entry_animation_id: u.entry_animation_id,
-            data_card_id: u.data_card_id,
-            mice_wave_id: u.mice_wave_id,
-            slides_id: u.slides_id,
-            gender: u.gender,
-            country: u.country,
-            wealth_xp: u.wealth_xp,
-            charm_xp: u.charm_xp,
-            vip_level: u.vip_level ?? 0,
-            date_of_birth: u.date_of_birth ?? null,
-            equipped_badges: u.equipped_badges ?? [],
-          }
-        : null,
+      user: u ? publicUser(u) : null,
     };
   } catch (err) {
     logger.warn({ err, roomId, seatIndex }, "Failed to resolve occupant for SEAT_TAKEN self-heal");
