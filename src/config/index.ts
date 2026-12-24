@@ -227,6 +227,16 @@ const configSchema = z.object({
     (v) => (v === "" || v === undefined ? undefined : v),
     z.coerce.number().positive().default(3),
   ),
+  // livestream:viewers per (user, Room). A page can cost a fleet-wide socket read; 20 covers
+  // a Host scrolling 300 Viewers (10 pages) twice in a row, a non-stop script is refused.
+  RATE_LIMIT_LIVESTREAM_VIEWERS_PER_WINDOW: z.preprocess(
+    (v) => (v === "" || v === undefined ? undefined : v),
+    z.coerce.number().int().positive().default(20),
+  ),
+  RATE_LIMIT_LIVESTREAM_VIEWERS_WINDOW_SECONDS: z.preprocess(
+    (v) => (v === "" || v === undefined ? undefined : v),
+    z.coerce.number().positive().default(10),
+  ),
   // DM Typing indicator: ~1 per 2s per (sender, thread)
   RATE_LIMIT_TYPING_PER_WINDOW: z.coerce.number().default(1),
   RATE_LIMIT_TYPING_WINDOW_SECONDS: z.coerce.number().default(2),

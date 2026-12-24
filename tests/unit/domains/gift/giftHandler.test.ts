@@ -184,9 +184,10 @@ function createMockSocket(
   } as unknown as Socket & { _emit: ReturnType<typeof vi.fn> };
 }
 
-function createMockContext() {
+function createMockContext(kind: "audio" | "livestream" = "audio") {
   const ioEmit = vi.fn();
   return {
+    roomManager: { getRoom: vi.fn(() => ({ kind })) },
     rateLimiter: {
       isAllowed: vi.fn().mockResolvedValue(true),
     },
@@ -849,7 +850,87 @@ describe("GiftHandler", () => {
     });
   });
 
-  // ─── gift-authority-tick-fanout 09: shadow cost logging ────────────
+  describe("sender name and photo", () => {
+    const payload = { roomId: "room-1", giftId: 100, recipientIds: [2, 3], quantity: 1, batchId: "b-1" };
+    const AUDIO_LEG_KEYS = ["batchId", "giftId", "quantity", "recipientId", "roomId", "senderId"];
+    const AUDIO_BURST_KEYS = ["batchId", "giftId", "quantity", "recipientIds", "roomId", "senderId"];
+    const PHOTO = "https://example.com/avatar.jpg";
+
+    async function send(
+      kind: "audio" | "livestream",
+      flags: { legacy: boolean; tickMs: number },
+      user: Record<string, unknown> = {},
+    ) {
+      mockLegacyShape = flags.legacy;
+      mockRoomTickMs = flags.tickMs;
+      const socket = createMockSocket("room-1");
+      handler.handle(socket, createMockContext(kind));
+      Object.assign(socket.data.user, user);
+      await extractHandler(socket, "gift:send")(payload);
+      return socket._emit.mock.calls.map(([, data]) => data as Record<string, unknown>);
+    }
+
+    it("Livestream Room, legacy on: every leg and the burst carry both", async () => {
+      const emitted = await send("livestream", { legacy: true, tickMs: 0 });
+
+      expect(emitted.map((e) => Object.keys(e).sort())).toEqual([
+        [...AUDIO_LEG_KEYS, "senderAvatar", "senderName"].sort(),
+        [...AUDIO_LEG_KEYS, "senderAvatar", "senderName"].sort(),
+        [...AUDIO_BURST_KEYS, "senderAvatar", "senderName"].sort(),
+      ]);
+      for (const e of emitted) {
+        expect(e).toMatchObject({ senderName: "TestUser", senderAvatar: PHOTO });
+      }
+    });
+
+    it("Livestream Room, both flags off: the single burst carries both", async () => {
+      const emitted = await send("livestream", { legacy: false, tickMs: 0 });
+
+      expect(emitted).toHaveLength(1);
+      expect(emitted[0]).toMatchObject({ senderName: "TestUser", senderAvatar: PHOTO });
+    });
+
+    it.each([true, false])("Livestream Room, tick on, legacy %s: the ticker gets the sender", async (legacy) => {
+      const emitted = await send("livestream", { legacy, tickMs: 100 });
+
+      expect(mockEnqueueGift).toHaveBeenCalledExactlyOnceWith(
+        "room-1",
+        expect.objectContaining({ sender: { senderName: "TestUser", senderAvatar: PHOTO } }),
+      );
+      expect(emitted.every((e) => e.senderName === "TestUser")).toBe(true);
+    });
+
+    it.each([null, ""])("a sender with photo %j is sent as null", async (avatar) => {
+      const emitted = await send("livestream", { legacy: true, tickMs: 0 }, { avatar });
+
+      expect(emitted.map((e) => e.senderAvatar)).toEqual([null, null, null]);
+    });
+
+    it("reads the name at send time, not at connect", async () => {
+      const [first] = await send("livestream", { legacy: true, tickMs: 0 }, { name: "Renamed" });
+
+      expect(first!.senderName).toBe("Renamed");
+    });
+
+    it("Audio Room: every shape keeps exactly today's keys", async () => {
+      const legacy = await send("audio", { legacy: true, tickMs: 0 });
+      const burstOnly = await send("audio", { legacy: false, tickMs: 0 });
+
+      expect(legacy.map((e) => Object.keys(e).sort())).toEqual([
+        AUDIO_LEG_KEYS,
+        AUDIO_LEG_KEYS,
+        AUDIO_BURST_KEYS,
+      ]);
+      expect(burstOnly.map((e) => Object.keys(e).sort())).toEqual([AUDIO_BURST_KEYS]);
+    });
+
+    it("Audio Room: the ticker gets no sender", async () => {
+      await send("audio", { legacy: false, tickMs: 100 });
+
+      expect(mockEnqueueGift.mock.calls[0]![1].sender).toBeUndefined();
+    });
+  });
+
   describe("ledger debit in shadow mode (gift-authority-tick-fanout 11)", () => {
     const send = async (verdict: unknown) => {
       mockDebitForTap.mockResolvedValue(verdict);

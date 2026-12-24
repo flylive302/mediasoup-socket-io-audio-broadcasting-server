@@ -162,6 +162,16 @@ export const livestreamEndSchema = z.object({
   roomId: roomIdSchema,
 });
 
+export const livestreamViewersSchema = z.object({
+  roomId: roomIdSchema,
+  // The last userId of the page before.
+  cursor: z
+    .string()
+    .regex(/^[1-9]\d*$/)
+    .refine((v) => Number.isSafeInteger(Number(v)))
+    .optional(),
+});
+
 
 export const joinRoomSchema = z.object({
   roomId: roomIdSchema,

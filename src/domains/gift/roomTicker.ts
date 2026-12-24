@@ -37,6 +37,11 @@ import { metrics } from "@src/infrastructure/metrics.js";
 /** Cap on merged gift items per `gift:batch` emit — the rest spills to the next tick. */
 export const MAX_ITEMS_PER_BATCH = 200;
 
+export interface GiftSender {
+  senderName: string;
+  senderAvatar: string | null;
+}
+
 export interface GiftBatchItemInput {
   senderId: number;
   giftId: number;
@@ -44,9 +49,11 @@ export interface GiftBatchItemInput {
   /** This tap's quantity — summed into the merged item's running total. */
   quantity: number;
   transactionId: string;
+  /** Livestream Rooms only: a Viewer there is in no roster the app could look the name up in. */
+  sender?: GiftSender | undefined;
 }
 
-export interface GiftBatchItem {
+export interface GiftBatchItem extends Partial<GiftSender> {
   senderId: number;
   giftId: number;
   recipientIds: number[];
@@ -144,6 +151,7 @@ export function enqueueGift(roomId: string, item: GiftBatchItemInput): void {
       quantity: item.quantity,
       count: 1,
       transactionIds: [item.transactionId],
+      ...item.sender,
     });
   }
   ensureTimerStarted(roomId, acc);

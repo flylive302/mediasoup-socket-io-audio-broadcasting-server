@@ -14,6 +14,7 @@ import {
 } from "./livestream-host.gate.js";
 import { produceVideo } from "./video-produce.execute.js";
 import { livestreamEndHandler } from "./livestream-end.handler.js";
+import { livestreamViewersHandler } from "./livestream-viewers.handler.js";
 import { videoCloseProducerHandler } from "./video-close-producer.handler.js";
 import { videoSetQualityHandler } from "./video-set-quality.handler.js";
 import { defaultSpatialLayer, videoLayerCount } from "./livestream-quality.js";
@@ -100,6 +101,7 @@ export const livestreamVideoHandler = (socket: Socket, context: AppContext): voi
   socket.on("video:closeProducer", videoCloseProducerHandler(socket, context));
   socket.on("video:setQuality", videoSetQualityHandler(socket, context));
   socket.on("livestream:end", livestreamEndHandler(socket, context));
+  socket.on("livestream:viewers", livestreamViewersHandler(socket, context));
 };
 
 function producerClosedPayload(producer: mediasoup.types.Producer, socket: Socket) {

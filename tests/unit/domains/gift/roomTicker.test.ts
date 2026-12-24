@@ -212,4 +212,45 @@ describe("roomTicker", () => {
     expect(relayToRemote).toHaveBeenCalledTimes(1);
     expect(relayToRemote).toHaveBeenCalledWith("room-1", "gift:batch", expect.any(Object));
   });
+
+  describe("sender name and photo", () => {
+    const AUDIO_ITEM_KEYS = ["count", "giftId", "quantity", "recipientIds", "senderId", "transactionIds"];
+    const sender = { senderName: "Ada", senderAvatar: null };
+
+    function emittedItems(...items: Array<Parameters<typeof enqueueGift>[1]>) {
+      const { io, emitFn } = createMockIo();
+      initRoomTicker(io, { cascadeRelay: null });
+      for (const item of items) enqueueGift("room-1", item);
+      vi.advanceTimersByTime(100);
+      return emitFn.mock.calls[0]![1].items as Array<Record<string, unknown>>;
+    }
+
+    it("puts both on every item, merged or not", () => {
+      const items = emittedItems(
+        baseItem({ sender }),
+        baseItem({ sender, transactionId: "tx-2" }),
+        baseItem({ senderId: 9, sender: { senderName: "Bo", senderAvatar: "https://x/b.jpg" } }),
+      );
+
+      expect(items).toEqual([
+        {
+          senderId: 1,
+          senderName: "Ada",
+          senderAvatar: null,
+          giftId: 100,
+          recipientIds: [2, 3],
+          quantity: 2,
+          count: 2,
+          transactionIds: ["tx-1", "tx-2"],
+        },
+        expect.objectContaining({ senderId: 9, senderName: "Bo", senderAvatar: "https://x/b.jpg" }),
+      ]);
+    });
+
+    it("without a sender the item has exactly today's keys", () => {
+      const items = emittedItems(baseItem({ sender: undefined }));
+
+      expect(Object.keys(items[0]!).sort()).toEqual(AUDIO_ITEM_KEYS);
+    });
+  });
 });

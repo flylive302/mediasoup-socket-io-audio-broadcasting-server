@@ -14,7 +14,8 @@ import { emitToRoom } from "@src/shared/room-emit.js";
 import { config } from "@src/config/index.js";
 import { reactError } from "@src/shared/react-error.js";
 import { giftLegacyShape, giftRoomTickMs } from "./flags.js";
-import { enqueueGift, flushAllRooms } from "./roomTicker.js";
+import { enqueueGift, flushAllRooms, type GiftSender } from "./roomTicker.js";
+import { isLivestreamRoom } from "@src/domains/livestream-video/livestream-video.gates.js";
 import { getGift, hasCatalog, isLuckyEnabled } from "./catalogCache.js";
 import { balanceAuthorityEnforcing, debitForTap, readSpendable } from "./balanceSync.js";
 import { evaluateGiftPolicy, GiftRefusal, REFUSAL_REASON, type GiftRefusalCode } from "./policy.js";
@@ -335,7 +336,8 @@ export class GiftHandler {
    *  - `GIFT_LEGACY_SHAPE` on (default): today's dual-emit unchanged — one
    *    `gift:received` per accepted leg (exact legacy shape) so stale
    *    bundles keep rendering, then one burst-shaped `gift:received`
-   *    (post-filter `recipientIds[]`) last.
+   *    (post-filter `recipientIds[]`) last. In Livestream Rooms both also
+   *    carry `senderName`/`senderAvatar`.
    *  - `GIFT_ROOM_TICK_MS` > 0: this tap's leg ALSO (in addition to legacy,
    *    if legacy is also on) gets accumulated into the room's ticker instead
    *    of/as-well-as a direct emit — see roomTicker.ts. Sender exclusion for
@@ -359,6 +361,16 @@ export class GiftHandler {
   ): void {
     const legacy = giftLegacyShape();
     const tickMs = giftRoomTickMs();
+    const sender = isLivestreamRoom(payload.roomId, context) ? giftSender(sock) : undefined;
+    const burst = {
+      senderId,
+      roomId: payload.roomId,
+      giftId: payload.giftId,
+      recipientIds: acceptedRecipientIds,
+      quantity: payload.quantity,
+      batchId: payload.batchId,
+      ...sender,
+    };
 
     if (legacy) {
       for (const recipientId of acceptedRecipientIds) {
@@ -370,27 +382,14 @@ export class GiftHandler {
           recipientId,
           quantity: payload.quantity,
           batchId: payload.batchId,
+          ...sender,
         }, context.cascadeRelay);
       }
 
-      emitToRoom(sock, payload.roomId, "gift:received", {
-        senderId,
-        roomId: payload.roomId,
-        giftId: payload.giftId,
-        recipientIds: acceptedRecipientIds,
-        quantity: payload.quantity,
-        batchId: payload.batchId,
-      }, context.cascadeRelay);
+      emitToRoom(sock, payload.roomId, "gift:received", burst, context.cascadeRelay);
     } else if (tickMs <= 0) {
       // Both flags off: exactly one burst-shape emit per tap.
-      emitToRoom(sock, payload.roomId, "gift:received", {
-        senderId,
-        roomId: payload.roomId,
-        giftId: payload.giftId,
-        recipientIds: acceptedRecipientIds,
-        quantity: payload.quantity,
-        batchId: payload.batchId,
-      }, context.cascadeRelay);
+      emitToRoom(sock, payload.roomId, "gift:received", burst, context.cascadeRelay);
     }
 
     if (tickMs > 0) {
@@ -402,7 +401,13 @@ export class GiftHandler {
         recipientIds: acceptedRecipientIds,
         quantity: payload.quantity ?? 1,
         transactionId,
+        sender,
       });
     }
   }
+}
+
+function giftSender(sock: Socket): GiftSender {
+  const { name, avatar } = sock.data.user;
+  return { senderName: name, senderAvatar: avatar || null };
 }

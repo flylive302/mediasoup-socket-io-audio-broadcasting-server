@@ -126,6 +126,51 @@ describe("room:join ack size against the 16 KB socket limit", () => {
   });
 });
 
+describe("livestream:viewers ack size at 300 Viewers", () => {
+  const HOST_ID = 1_000_042;
+  const NAMES = ["Ayesha Khan", "محمد علي", "Muhammad Bilal Hussain", "✨ Zara Queen ✨", "राहुल शर्मा", "Ali"];
+  const viewerSocket = (i: number) => ({
+    data: {
+      user: {
+        id: 1_200_000 + i * 37,
+        name: NAMES[i % NAMES.length],
+        avatar: `https://ik.imagekit.io/flylive/avatars/${randomUUID()}_${randomUUID().slice(0, 9)}.webp`,
+        email: `viewer${i}@example.com`,
+        phone: "+923001234567",
+        coins: "125000",
+      },
+    },
+  });
+
+  it("measures one page and the whole walk, each page under the limit", async () => {
+    const sockets = Array.from({ length: 300 }, (_, i) => viewerSocket(i));
+    const fetchSockets = async () => sockets;
+    Object.assign(world.ctx, { io: { in: () => ({ fetchSockets, local: { fetchSockets } }) } });
+    world.setHost(LIVE_ROOM, HOST_ID);
+    const host = world.addSocket({ userId: HOST_ID, rooms: [LIVE_ROOM] });
+
+    const pages: number[] = [];
+    let rows = 0;
+    let cursor: string | null | undefined;
+    do {
+      const ack = (await host.call("livestream:viewers", {
+        roomId: LIVE_ROOM,
+        ...(cursor && { cursor }),
+      })) as unknown as { success: boolean; viewers: unknown[]; nextCursor: string | null };
+      expect(ack.success).toBe(true);
+      pages.push(bytes(ack));
+      rows += ack.viewers.length;
+      cursor = ack.nextCursor;
+    } while (cursor !== null);
+
+    report("livestream:viewers-ack-page-30", pages[0]!);
+    report("livestream:viewers-ack-all-pages-300", pages.reduce((sum, size) => sum + size, 0));
+    expect(pages).toHaveLength(10);
+    expect(rows).toBe(300);
+    expect(Math.max(...pages)).toBeLessThan(SOCKET_LIMIT);
+  });
+});
+
 describe("video:consume payload size against the 16 KB socket limit", () => {
   it("encodes to a wire packet under maxHttpBufferSize", () => {
     expect(wirePacketBytes(["video:consume", payload])).toBeLessThan(
