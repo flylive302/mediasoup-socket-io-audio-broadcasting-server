@@ -3,11 +3,12 @@ import { livestreamViewersSchema } from "@src/socket/schemas.js";
 import { createHandler } from "@src/shared/handler.utils.js";
 import { fetchSocketsSafe } from "@src/shared/fetch-sockets-safe.js";
 import { Errors } from "@src/shared/errors.js";
+import type { PublicUser } from "@src/shared/public-user.js";
 import { logger } from "@src/infrastructure/logger.js";
 import { config } from "@src/config/index.js";
 import { refuseUnlessLivestreamRoom } from "./livestream-video.gates.js";
 import { refuseUnlessHost } from "./livestream-host.gate.js";
-import { viewerRows, viewersPage, type ViewerRow } from "./livestream-viewers.js";
+import { viewerRows, viewersPage } from "./livestream-viewers.js";
 
 export const livestreamViewersHandler = createHandler(
   "livestream:viewers",
@@ -40,7 +41,7 @@ async function readViewers(
   roomId: string,
   hostUserId: number,
   context: AppContext,
-): Promise<ViewerRow[]> {
+): Promise<PublicUser[]> {
   if (config.AFFINITY_ENABLED) {
     try {
       const local = viewerRows(await context.io.in(roomId).local.fetchSockets(), hostUserId);

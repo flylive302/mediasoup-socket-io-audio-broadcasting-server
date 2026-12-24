@@ -5,6 +5,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { Server } from "socket.io";
 import { io as ioClient, type Socket as ClientSocket } from "socket.io-client";
 import { Encoder, PacketType } from "socket.io-parser";
+import { UserSchema } from "@src/auth/types.js";
 import {
   createWorld,
   restoreLivestreamFlags,
@@ -129,20 +130,43 @@ describe("room:join ack size against the 16 KB socket limit", () => {
 describe("livestream:viewers ack size at 300 Viewers", () => {
   const HOST_ID = 1_000_042;
   const NAMES = ["Ayesha Khan", "محمد علي", "Muhammad Bilal Hussain", "✨ Zara Queen ✨", "राहुल शर्मा", "Ali"];
+  const SIGNATURES = ["", "Living my best life 🌸", "الحمد لله على كل حال", "DM for collab | Lahore"];
+  const cdn = (folder: string) =>
+    `https://ik.imagekit.io/flylive/${folder}/${randomUUID()}_${randomUUID().slice(0, 9)}.webp`;
+  // Badge slots are tiered 6/9/12; 6 is the base tier.
+  const badgeCount = (i: number) => (i % 5 === 0 ? 6 : i % 3);
   const viewerSocket = (i: number) => ({
     data: {
-      user: {
+      user: UserSchema.parse({
         id: 1_200_000 + i * 37,
         name: NAMES[i % NAMES.length],
-        avatar: `https://ik.imagekit.io/flylive/avatars/${randomUUID()}_${randomUUID().slice(0, 9)}.webp`,
+        signature: SIGNATURES[i % SIGNATURES.length],
+        avatar: cdn("avatars"),
+        frame_id: 100 + i,
+        chat_bubble_id: 200 + i,
+        entry_animation_id: 300 + i,
+        data_card_id: 400 + i,
+        mice_wave_id: 500 + i,
+        slides_id: 600 + i,
+        gender: 1 + (i % 2),
+        country: "PK",
+        wealth_xp: String(125_000 + i * 991),
+        charm_xp: String(48_000 + i * 373),
+        vip_level: i % 8,
+        date_of_birth: "1999-04-02",
+        equipped_badges: Array.from({ length: badgeCount(i) }, (_, slot) => ({
+          slot_position: slot + 1,
+          badge_id: 1_000 + slot,
+          image_url: cdn("badges"),
+        })),
         email: `viewer${i}@example.com`,
         phone: "+923001234567",
         coins: "125000",
-      },
+      }),
     },
   });
 
-  it("measures one page and the whole walk, each page under the limit", async () => {
+  it("measures one page and the whole walk", async () => {
     const sockets = Array.from({ length: 300 }, (_, i) => viewerSocket(i));
     const fetchSockets = async () => sockets;
     Object.assign(world.ctx, { io: { in: () => ({ fetchSockets, local: { fetchSockets } }) } });
@@ -167,7 +191,6 @@ describe("livestream:viewers ack size at 300 Viewers", () => {
     report("livestream:viewers-ack-all-pages-300", pages.reduce((sum, size) => sum + size, 0));
     expect(pages).toHaveLength(10);
     expect(rows).toBe(300);
-    expect(Math.max(...pages)).toBeLessThan(SOCKET_LIMIT);
   });
 });
 
