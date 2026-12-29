@@ -421,6 +421,7 @@ HLS_R2_BUCKET=${hls_r2_bucket}
 %{ if hls_public_base_url != "" ~}
 HLS_PUBLIC_BASE_URL=${hls_public_base_url}
 %{ endif ~}
+LIVESTREAM_VIDEO_ENABLED=${livestream_video_enabled}
 %{ if livestream_hls_enabled ~}
 LIVESTREAM_HLS_ENABLED=true
 %{ endif ~}

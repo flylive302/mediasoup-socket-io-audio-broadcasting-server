@@ -211,10 +211,12 @@ module "region_mumbai" {
   hls_public_base_url                   = var.hls_public_base_url
   hls_r2_access_key_id                  = var.hls_r2_access_key_id
   hls_r2_secret_access_key              = var.hls_r2_secret_access_key
+  livestream_video_enabled              = var.livestream_video_enabled
   livestream_hls_enabled                = var.livestream_hls_enabled
   livestream_webrtc_viewer_limit        = var.livestream_webrtc_viewer_limit
   fleet_size                            = var.fleet_size
   alerts_topic_arn                      = module.alerting.alerts_topic_arn
+  network_out_alarm_bytes_per_day       = var.network_out_alarm_bytes_per_day
 
   # aws-production/28 Phase A step 5 — arm the instance's SQS consumer.
   # The queue is global (one FIFO for every region, ADR 0029) and its URL is a
@@ -326,10 +328,12 @@ module "region_frankfurt" {
   hls_public_base_url                   = var.hls_public_base_url
   hls_r2_access_key_id                  = var.hls_r2_access_key_id
   hls_r2_secret_access_key              = var.hls_r2_secret_access_key
+  livestream_video_enabled              = var.livestream_video_enabled
   livestream_hls_enabled                = var.livestream_hls_enabled
   livestream_webrtc_viewer_limit        = var.livestream_webrtc_viewer_limit
   fleet_size                            = var.fleet_size
   alerts_topic_arn                      = module.alerting.alerts_topic_arn
+  network_out_alarm_bytes_per_day       = var.network_out_alarm_bytes_per_day
 
   # aws-production/28 Phase A step 5 — arm the instance's SQS consumer.
   # The queue is global (one FIFO for every region, ADR 0029) and its URL is a
@@ -421,10 +425,12 @@ module "region_singapore" {
   hls_public_base_url                   = var.hls_public_base_url
   hls_r2_access_key_id                  = var.hls_r2_access_key_id
   hls_r2_secret_access_key              = var.hls_r2_secret_access_key
+  livestream_video_enabled              = var.livestream_video_enabled
   livestream_hls_enabled                = var.livestream_hls_enabled
   livestream_webrtc_viewer_limit        = var.livestream_webrtc_viewer_limit
   fleet_size                            = var.fleet_size
   alerts_topic_arn                      = module.alerting.alerts_topic_arn
+  network_out_alarm_bytes_per_day       = var.network_out_alarm_bytes_per_day
 
   # aws-production/28 Phase A step 5 — arm the instance's SQS consumer.
   # The queue is global (one FIFO for every region, ADR 0029) and its URL is a

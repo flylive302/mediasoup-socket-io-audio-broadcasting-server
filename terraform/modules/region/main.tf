@@ -270,6 +270,7 @@ module "autoscaling" {
   hls_r2_bucket         = var.hls_r2_bucket
   hls_public_base_url   = var.hls_public_base_url
 
+  livestream_video_enabled       = var.livestream_video_enabled
   livestream_hls_enabled         = var.livestream_hls_enabled
   livestream_webrtc_viewer_limit = var.livestream_webrtc_viewer_limit
 
@@ -287,4 +288,6 @@ module "autoscaling" {
   target_group_arn_suffix      = module.loadbalancer.target_group_arn_suffix
   load_balancer_arn_suffix     = module.loadbalancer.nlb_arn_suffix
   alarm_notification_topic_arn = var.alerts_topic_arn
+
+  network_out_alarm_bytes_per_day = var.network_out_alarm_bytes_per_day
 }

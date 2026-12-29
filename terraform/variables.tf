@@ -466,6 +466,12 @@ variable "hls_r2_secret_access_key" {
   default     = ""
 }
 
+variable "livestream_video_enabled" {
+  description = "Switches on Video Rooms (LIVESTREAM_VIDEO_ENABLED)"
+  type        = bool
+  default     = false
+}
+
 variable "livestream_hls_enabled" {
   description = "Enable the livestream HLS tier. Shares the HLS_R2_* settings with the broadcast HLS tier, so set those too"
   type        = bool
@@ -481,6 +487,12 @@ variable "livestream_webrtc_viewer_limit" {
     condition     = var.livestream_webrtc_viewer_limit == null ? true : var.livestream_webrtc_viewer_limit >= 1 && floor(var.livestream_webrtc_viewer_limit) == var.livestream_webrtc_viewer_limit
     error_message = "livestream_webrtc_viewer_limit must be null or a whole number >= 1."
   }
+}
+
+variable "network_out_alarm_bytes_per_day" {
+  description = "Alarm when one region's fleet sends more than this many bytes in a day (spend guard). null creates no alarm"
+  type        = number
+  default     = null
 }
 
 # --- MSAB Application Config ---

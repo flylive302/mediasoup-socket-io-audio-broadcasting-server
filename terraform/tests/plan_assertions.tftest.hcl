@@ -293,6 +293,26 @@ run "enabled_regions_default_is_mumbai_only" {
     condition     = var.enabled_regions == toset(["mumbai"])
     error_message = "enabled_regions must default to exactly [\"mumbai\"] (Mumbai-only launch)"
   }
+
+  assert {
+    condition     = !contains(output.alarm_names, "flylive-audio-production-network-out-daily")
+    error_message = "With no network_out_alarm_bytes_per_day the traffic alarm must not be listed: the live verifier would report it missing"
+  }
+}
+
+run "traffic_alarm_is_planned_once_per_enabled_region" {
+  command = plan
+
+  variables {
+    enabled_regions                 = ["mumbai", "frankfurt"]
+    network_out_alarm_bytes_per_day = 5000000000000
+  }
+
+  # Alarm names carry no region, so two regions list the same string twice.
+  assert {
+    condition     = length([for name in output.alarm_names : name if name == "flylive-audio-production-network-out-daily"]) == 2
+    error_message = "A set network_out_alarm_bytes_per_day must list the traffic alarm exactly once per enabled region"
+  }
 }
 
 run "enabled_regions_rejects_set_without_mumbai" {
