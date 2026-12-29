@@ -82,7 +82,7 @@ const start = async () => {
     // reads getGiftFlags()/the typed getters yet.
     startGiftFlags(durableRedisClient, logger);
 
-    const { server, io, subClient, queueConsumer, roomManager, workerManager, giftHandler, autoCloseJob, revocationPoller, statusCoalescer, presenceService, laravelClient, broadcastController } =
+    const { server, io, subClient, queueConsumer, roomManager, workerManager, giftHandler, autoCloseJob, revocationPoller, statusCoalescer, presenceService, laravelClient, broadcastController, livestreamHls } =
       await bootstrapServer();
 
     // boot fetch + TTL refresh for the room
@@ -215,7 +215,9 @@ const start = async () => {
         // this one would overwrite the new owner's.
         await releaseRoomClaims({
           logger,
-          whenBroadcastsIdle: () => broadcastController.whenIdle(),
+          whenBroadcastsIdle: async () => {
+            await Promise.all([broadcastController.whenIdle(), livestreamHls.whenIdle()]);
+          },
           releaseOwnership: () => roomManager.releaseOwnership(),
         });
 

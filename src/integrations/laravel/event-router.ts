@@ -36,6 +36,10 @@ import { RoomBlockRepository } from "@src/domains/room/room-block.repository.js"
 import type { SeatRepository } from "@src/domains/seat/seat.repository.js";
 import type { StatusCoalescer } from "@src/domains/room/status-coalescer.js";
 import type { UserRoomRepository } from "./user-room.repository.js";
+import {
+  ROOM_PRIVATE_CHANGED,
+  type RoomPrivateChanged,
+} from "@src/domains/livestream-video/hls/playback.js";
 import { ejectRoomMember } from "@src/domains/room/ejectRoomMember.js";
 import { dropLuckyNumberPick } from "@src/domains/lucky-number/index.js";
 import {
@@ -671,9 +675,8 @@ export class EventRouter {
         if (isPrivate !== null) await this.applyRoomPrivate(roomId, isPrivate);
       })
       .catch((err) => {
-        // Distinct from the catches of the two writes: those swallow every
-        // failure of the write itself, so anything reaching here came from the
-        // ordering guard.
+        // The two writes swallow their own failures, so this is the ordering guard, or a
+        // throw while the lock was told to this box or to the others.
         reactError(err, { roomId }, "room.updated ordering guard failed", {
           logger: this.logger,
         });
@@ -723,7 +726,14 @@ export class EventRouter {
       reactError(err, { roomId }, "Failed to sync the Room's private flag from room.updated", {
         logger: this.logger,
       });
+      // Fail towards private: a lock is still told, an unlock that is not stored is not.
+      if (!isPrivate) return;
     }
+    // Only after the write: a box reads the stored flag again before it starts a stream.
+    this.roomManager?.onRoomPrivateChanged(roomId, isPrivate);
+    // Reaches the other boxes, not this one.
+    const change: RoomPrivateChanged = { roomId, isPrivate };
+    this.io.serverSideEmit(ROOM_PRIVATE_CHANGED, change);
   }
 
   /**

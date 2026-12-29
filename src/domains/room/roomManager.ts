@@ -33,6 +33,7 @@ import {
   hostMediaOf,
   LivestreamHostAway,
 } from "@src/domains/livestream-video/livestream-host-away.js";
+import type { LivestreamHlsController } from "@src/domains/livestream-video/hls/index.js";
 import { retryAsync } from "@src/shared/retry.js";
 
 type ResolvedRoomFacts = Omit<RoomFacts, "ownerId"> & { ownerId: string | null };
@@ -69,6 +70,7 @@ export class RoomManager {
   // tear down a Room's HLS broadcast session when its cluster closes
   // locally. Late-bound callback (not the controller) to avoid an import cycle.
   private broadcastOnRoomClosed: ((roomId: string) => void) | null = null;
+  private livestreamHls: LivestreamHlsController | null = null;
 
   // periodic CAS ownership heartbeat (short TTL is refreshed here so a
   // live-but-idle origin keeps its claim; a crashed origin's claim expires).
@@ -98,8 +100,10 @@ export class RoomManager {
       {
         // Local: after a split, the Room can be live on another box while its Host's old
         // connection dies on this one.
-        emit: (roomId, event, payload) =>
-          this.io.local.to(roomId).emit(event, payload),
+        emit: (roomId, event, payload) => {
+          this.io.local.to(roomId).emit(event, payload);
+          this.livestreamHls?.onHostChanged(roomId);
+        },
         hostMedia: (roomId) =>
           hostMediaOf(this.rooms.get(roomId), this.livestreamHostOf(roomId)),
         isEdge: (roomId) => this.cascadeCoordinator?.isEdgeRoom(roomId) ?? false,
@@ -196,6 +200,16 @@ export class RoomManager {
    */
   setBroadcastClosedHook(hook: (roomId: string) => void): void {
     this.broadcastOnRoomClosed = hook;
+  }
+
+  /** Late-bound: it reads the Rooms of this manager. */
+  setLivestreamHls(livestreamHls: LivestreamHlsController): void {
+    this.livestreamHls = livestreamHls;
+  }
+
+  /** The Room was locked or unlocked. EventRouter tells every box; only the one with the Room acts. */
+  onRoomPrivateChanged(roomId: string, isPrivate: boolean): void {
+    if (this.rooms.has(roomId)) this.livestreamHls?.onPrivateChanged(roomId, isPrivate);
   }
 
   /**
@@ -312,8 +326,10 @@ export class RoomManager {
             // gate the broadcast flip on an actual speaker. Without
             // a resumed audio producer there is no HLS stream to serve, so a
             // promote would only hand listeners a master.m3u8 that 404s forever.
+            // A Livestream Room has an HLS tier of its own: with no speaker counted it is
+            // never promoted into this one, which would mix its sound a second time.
             const speakerCount =
-              present > 0 && owns
+              present > 0 && owns && this.rooms.get(roomId)?.kind !== "livestream"
                 ? (this.rooms.get(roomId)?.getResumedAudioProducerCount() ?? 0)
                 : 0;
             const mode =
@@ -490,12 +506,14 @@ export class RoomManager {
   stopLivestreamRooms(): void {
     this.livestreamRooms.stopAll();
     this.livestreamHostAway.stopAll();
+    this.livestreamHls?.stopAll();
   }
 
   /** Stops the Room's Livestream timers. Must run before its cluster closes. */
   private forgetLivestream(roomId: string): void {
     this.livestreamRooms.close(roomId);
     this.livestreamHostAway.close(roomId);
+    this.livestreamHls?.onRoomClosed(roomId);
   }
 
   // The Host of a Livestream Room this instance hosts; null for an Audio Room.
@@ -675,7 +693,10 @@ export class RoomManager {
 
     if (facts.kind === "livestream" && facts.ownerId !== null) {
       this.livestreamRooms.open(roomId, facts.ownerId);
-      cluster.setOnProducerClosed(() => this.livestreamHostAway.checkLost(roomId));
+      cluster.setOnProducerClosed(() => {
+        this.livestreamHostAway.checkLost(roomId);
+        this.livestreamHls?.onHostChanged(roomId);
+      });
       this.livestreamHostAway.open(roomId, liveStarted);
     }
 
@@ -857,6 +878,8 @@ export class RoomManager {
     this.presenceTracker?.forget(roomId);
 
     this.rooms.delete(roomId);
+    // Again: a lock heard since the first call would stay for the Room's next live here.
+    this.livestreamHls?.onRoomClosed(roomId);
     // the Room is now out of the map (no heartbeat can re-submit);
     // drop any status entry a heartbeat buffered mid-cleanup so the next window
     // tick can't flush a stale is_live:true for this closed Room.

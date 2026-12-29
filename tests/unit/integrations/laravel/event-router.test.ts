@@ -99,6 +99,7 @@ function createMockIO() {
     to: vi.fn().mockReturnValue(toReturnValue),
     in: vi.fn().mockReturnValue({ disconnectSockets: disconnectSocketsFn }),
     emit: vi.fn(),
+    serverSideEmit: vi.fn(),
     _disconnectSocketsFn: disconnectSocketsFn,
     sockets: {
       sockets: new Map([["local-socket-1", {}]]),
@@ -1071,7 +1072,7 @@ describe("EventRouter", () => {
         eval: vi.fn().mockResolvedValue(accepted ? 1 : 0),
       };
       const stateRepo = createStatefulRepo(state);
-      const roomManager = { evictShrunkSeats: vi.fn().mockResolvedValue(undefined) };
+      const roomManager = { evictShrunkSeats: vi.fn().mockResolvedValue(undefined), onRoomPrivateChanged: vi.fn() };
       const localRouter = new EventRouter(
         io, repo, clientManager, logger, redis as any, stateRepo as any, undefined, roomManager as any,
       );
@@ -1170,6 +1171,38 @@ describe("EventRouter", () => {
       await send(payload({ max_seats: 20 }));
 
       expect(stateRepo.current()).toEqual(stored({ isPrivate: true }));
+    });
+
+    it.each([
+      ["private", true],
+      ["public", false],
+    ])("type %s is told to this box and to the others, once it is stored", async (type, isPrivate) => {
+      const { stateRepo, roomManager, send } = setup(stored({ isPrivate: !isPrivate }));
+      const storedWhenTold: unknown[] = [];
+      const noteStored = () => void storedWhenTold.push(stateRepo.current()?.isPrivate);
+      roomManager.onRoomPrivateChanged.mockImplementation(noteStored);
+      io.serverSideEmit.mockImplementation(noteStored);
+
+      await send(payload({ type }));
+
+      expect(roomManager.onRoomPrivateChanged).toHaveBeenCalledWith("99", isPrivate);
+      expect(io.serverSideEmit.mock.calls).toEqual([
+        ["room:privateChanged", { roomId: "99", isPrivate }],
+      ]);
+      expect(storedWhenTold).toEqual([isPrivate, isPrivate]);
+    });
+
+    it("a lock that could not be stored is told all the same; an unlock is not", async () => {
+      const { stateRepo, roomManager, send } = setup(stored());
+      stateRepo.setPrivate.mockRejectedValue(new Error("redis down"));
+
+      await send(payload({ type: "public" }));
+      expect(roomManager.onRoomPrivateChanged).not.toHaveBeenCalled();
+      expect(io.serverSideEmit).not.toHaveBeenCalled();
+
+      await send(payload({ type: "private" }));
+      expect(roomManager.onRoomPrivateChanged).toHaveBeenCalledWith("99", true);
+      expect(io.serverSideEmit).toHaveBeenCalledWith("room:privateChanged", { roomId: "99", isPrivate: true });
     });
 
     it("a failed lock write is logged and never fails routing", async () => {

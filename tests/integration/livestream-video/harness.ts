@@ -17,6 +17,12 @@ import {
   LivestreamHostAway,
 } from "@src/domains/livestream-video/livestream-host-away.js";
 
+import { hostInputsOf } from "@src/domains/livestream-video/hls/host-inputs.js";
+import {
+  LivestreamHlsController,
+  type HostInputs,
+} from "@src/domains/livestream-video/hls/livestream-hls-controller.js";
+
 export interface Ack {
   success: boolean;
   error?: string;
@@ -220,6 +226,14 @@ type GetGoLiveVerdict = (
 type GetUserSeat = (roomId: string, userId: string) => Promise<number | null>;
 type IsAllowed = (key: string, limit: number, windowSeconds: number) => Promise<boolean>;
 
+export interface FakePackager {
+  roomId: string;
+  inputs: HostInputs;
+  url: string;
+  running: boolean;
+  goLive(): void;
+}
+
 export interface World {
   ctx: AppContext;
   clusters: Map<string, RoomMediaCluster>;
@@ -230,6 +244,9 @@ export interface World {
   seatRepository: { getUserSeat: Mock<GetUserSeat> };
   /** The real module, wired as in RoomManager. A Room is known once `buildCluster` made it. */
   hostAway: LivestreamHostAway;
+  /** The real controller, wired as in RoomManager, with packagers that only record. */
+  hls: LivestreamHlsController;
+  packagers: FakePackager[];
   saveStart: Mock<(roomId: string, startedAt: number) => Promise<void>>;
   closeRoom: Mock<(roomId: string, reason: string) => Promise<void>>;
   /** Every send of every socket and of the server itself, in order. */
@@ -255,7 +272,7 @@ export interface World {
   closeAll(): Promise<void>;
 }
 
-export function createWorld({ awayTimeoutMs = 120_000 } = {}): World {
+export function createWorld({ awayTimeoutMs = 120_000, hlsEnabled = false } = {}): World {
   const clusters = new Map<string, RoomMediaCluster>();
   const clients = new Map<string, FakeClient>();
   const ctxState: { cascadeCoordinator: unknown } = { cascadeCoordinator: null };
@@ -296,9 +313,51 @@ export function createWorld({ awayTimeoutMs = 120_000 } = {}): World {
   const timeline: RecordedEvent[] = [];
   const saveStart: World["saveStart"] = vi.fn(async () => {});
   const closeRoom: World["closeRoom"] = vi.fn(async () => {});
-  const hostAway = new LivestreamHostAway(
+  const packagers: FakePackager[] = [];
+  const hls = new LivestreamHlsController({
+    enabled: hlsEnabled,
+    hostInputs: (roomId) => {
+      const owner = owners.get(roomId);
+      return hostInputsOf(
+        clusters.get(roomId),
+        typeof owner === "number" ? String(owner) : null,
+        hostAway.statusOf(roomId),
+      );
+    },
+    isStoredPrivate: async () => false,
+    createPackager(roomId, inputs, events) {
+      const fake: FakePackager = {
+        roomId,
+        inputs,
+        url: `https://cdn.test/live/${roomId}/${packagers.length}/master.m3u8`,
+        running: false,
+        goLive: events.onLive,
+      };
+      packagers.push(fake);
+      return {
+        url: fake.url,
+        packager: {
+          start: async () => {
+            fake.running = true;
+          },
+          stop: async () => {
+            fake.running = false;
+            timeline.push({ event: "packager stopped", data: fake.url, via: "emit" });
+          },
+        },
+      };
+    },
+    emit: (socketIds, event, data) => {
+      for (const room of socketIds) timeline.push({ event, data, via: "local.to", room });
+    },
+    logger: stubLogger(),
+  });
+  const hostAway: LivestreamHostAway = new LivestreamHostAway(
     {
-      emit: (room, event, data) => timeline.push({ event, data, via: "nsp.to", room }),
+      emit: (room, event, data) => {
+        timeline.push({ event, data, via: "nsp.to", room });
+        hls.onHostChanged(room);
+      },
       hostMedia: (roomId) => {
         const owner = owners.get(roomId);
         return hostMediaOf(clusters.get(roomId), typeof owner === "number" ? String(owner) : null);
@@ -338,6 +397,7 @@ export function createWorld({ awayTimeoutMs = 120_000 } = {}): World {
       onSpeakerChange() {},
       isBroadcasting: () => false,
     },
+    livestreamHls: hls,
   } as unknown as AppContext;
 
   return {
@@ -346,6 +406,8 @@ export function createWorld({ awayTimeoutMs = 120_000 } = {}): World {
     laravel,
     seatRepository,
     hostAway,
+    hls,
+    packagers,
     saveStart,
     closeRoom,
     timeline,
@@ -360,7 +422,10 @@ export function createWorld({ awayTimeoutMs = 120_000 } = {}): World {
       await cluster.initialize();
       clusters.set(roomId, cluster);
       if (cluster.kind === "livestream") {
-        cluster.setOnProducerClosed(() => hostAway.checkLost(roomId));
+        cluster.setOnProducerClosed(() => {
+          hostAway.checkLost(roomId);
+          hls.onHostChanged(roomId);
+        });
         hostAway.open(roomId, false);
       }
       return cluster;
@@ -431,6 +496,7 @@ export function createWorld({ awayTimeoutMs = 120_000 } = {}): World {
     },
     async closeAll() {
       hostAway.stopAll();
+      hls.stopAll();
       for (const cluster of clusters.values()) await cluster.close();
       clusters.clear();
       clients.clear();

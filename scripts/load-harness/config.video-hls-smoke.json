@@ -1,0 +1,29 @@
+{
+  "_comment": [
+    "Local smoke for the delayed HLS tier: 1 Host + 3 Viewers, then 6, in one Livestream Room, 120 s holds.",
+    "Target = a local MSAB started with LIVESTREAM_VIDEO_ENABLED=true, the HLS tier on (README § HLS tier mode;",
+    "--dry-run prints the env) and LARAVEL_API_URL pointing at src/laravel-stub.mjs.",
+    "Step 0 is at the limit: no HLS Viewer and no packager. Step 1 adds Viewers who must watch HLS."
+  ],
+  "mode": "simulcast",
+  "target": {
+    "url": "http://localhost:3030",
+    "origin": "http://localhost:3000",
+    "environmentName": "load-test",
+    "expectedWorkers": 3,
+    "region": "ap-south-1"
+  },
+  "prometheus": { "url": null },
+  "fleet": { "processes": 2, "staggerMs": 150, "canariesPerRoom": 2 },
+  "hls": { "webrtcViewerLimit": 3 },
+  "ramp": {
+    "roomPrefix": "vr18hls",
+    "holdSeconds": 120,
+    "warmupSeconds": 20,
+    "stopOnFail": true,
+    "steps": [
+      { "rooms": 1, "viewersPerRoom": 3 },
+      { "rooms": 1, "viewersPerRoom": 6 }
+    ]
+  }
+}

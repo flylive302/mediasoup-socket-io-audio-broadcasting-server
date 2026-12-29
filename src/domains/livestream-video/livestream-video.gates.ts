@@ -27,6 +27,16 @@ export function announcesLeave(
   return hostUserId === null || hostUserId === String(userId);
 }
 
+// Pure. An HLS Viewer watches the delayed stream and must consume nothing, sound included.
+export function isOnHlsTier(
+  roomId: string,
+  socketId: string,
+  cluster: RoomMediaCluster,
+  { livestreamHls }: AppContext,
+): boolean {
+  return cluster.kind === "livestream" && livestreamHls.isHlsViewer(roomId, socketId);
+}
+
 // GATE — pure: no emits, logs or metrics. No flag check, so a Host can still
 // close their own picture after the flag is flipped off mid-live.
 export function refuseUnlessLivestreamRoom(
@@ -95,6 +105,10 @@ export function gateVideoConsume(
   const gate = refuseLivestreamVideo(roomId, socket, context);
   if ("refused" in gate) return gate;
 
+  if (isOnHlsTier(roomId, socket.id, gate.cluster, context)) {
+    return { refused: { success: false, error: Errors.CANNOT_CONSUME } };
+  }
+
   // Keeps video:consume from becoming a second path onto audio producers.
   const producer = gate.cluster.isVideoProducer(producerId)
     ? gate.cluster.getProducer(producerId)
@@ -115,9 +129,10 @@ export function gateVideoSetQuality(
   consumerId: string,
   socket: Socket,
   context: AppContext,
-): Refused | { consumer: mediasoup.types.Consumer; hostLayers: number } {
+): Refused | { onHlsTier: true } | { consumer: mediasoup.types.Consumer; hostLayers: number } {
   const gate = refuseLivestreamVideo(roomId, socket, context);
   if ("refused" in gate) return gate;
+  if (isOnHlsTier(roomId, socket.id, gate.cluster, context)) return { onHlsTier: true };
 
   const notFound: Refused = { refused: { success: false, error: Errors.CONSUMER_NOT_FOUND } };
   const consumer = findOwnedConsumer(gate.cluster, consumerId, socket, context);

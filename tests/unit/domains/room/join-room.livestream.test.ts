@@ -60,6 +60,7 @@ vi.mock("@src/domains/room/room-leave.js", () => ({
 import { joinRoomHandler } from "@src/domains/room/handlers/join-room.handler.js";
 import { performRoomLeave } from "@src/domains/room/room-leave.js";
 import { config } from "@src/config/index.js";
+import { LivestreamHlsController } from "@src/domains/livestream-video/hls/livestream-hls-controller.js";
 import type { LivestreamHostStatus } from "@src/domains/livestream-video/livestream-host-away.js";
 
 const HOST_ID = 7;
@@ -86,6 +87,19 @@ function user(id: number, extra: Record<string, unknown> = {}) {
     date_of_birth: null,
     ...extra,
   };
+}
+
+function hlsController(enabled: boolean) {
+  return new LivestreamHlsController({
+    enabled,
+    hostInputs: () => null,
+    isStoredPrivate: async () => false,
+    createPackager: () => {
+      throw new Error("no packager in this test");
+    },
+    emit: vi.fn(),
+    logger: loggerMock as never,
+  });
 }
 
 /** A Room already holding `size` other members, on this instance and fleet-wide. */
@@ -166,6 +180,7 @@ function world(
     statusCoalescer: { submit: vi.fn() },
     redis: {},
     cascadeRelay: null,
+    livestreamHls: hlsController(false),
   };
   return { context, fetchSockets, cluster };
 }
@@ -195,6 +210,15 @@ async function join(
     state?: Record<string, unknown>;
     /** Sockets of the joiner already in this Room. */
     ownSockets?: string[];
+    /** Sockets of the Host in this Room, out of the `size` others. */
+    hostSockets?: string[];
+    hlsViewers?: string[];
+    /** Unset = the HLS tier is off. */
+    hls?: LivestreamHlsController;
+    /** This box only relays the Room from another one. */
+    isEdge?: boolean;
+    /** Runs in the middle of the join, after the places were counted. */
+    midJoin?: () => void;
     /** The Room this socket is in now. */
     priorRoomId?: string;
   } = {},
@@ -203,6 +227,28 @@ async function join(
   if (opts.state) w.context.roomManager.state.get.mockResolvedValue(opts.state);
   if (opts.ownSockets) {
     w.context.clientManager.getSocketIdsByUserInRoom.mockReturnValue(opts.ownSockets);
+  }
+  if (opts.hls) {
+    w.context.livestreamHls = opts.hls;
+    for (const id of opts.hlsViewers ?? []) opts.hls.addViewer(ROOM, id);
+    w.context.clientManager.getSocketIdsByUserInRoom.mockImplementation((id: number) =>
+      id === HOST_ID ? (opts.hostSockets ?? []) : (opts.ownSockets ?? []),
+    );
+  }
+  if (opts.isEdge) {
+    (w.context as { cascadeCoordinator: unknown }).cascadeCoordinator = {
+      isEdgeRoom: () => true,
+      handleCrossRegionJoin: async () => ({ isEdge: true }),
+      fetchAndPipeExistingProducers: async () => [],
+      fetchOriginParticipants: async () => [],
+      fetchOriginRoomSnapshot: async () => null,
+    };
+  }
+  if (opts.midJoin) {
+    w.context.seatRepository.reclaimSeat.mockImplementation(async () => {
+      opts.midJoin!();
+      return { reclaimed: false };
+    });
   }
   if (opts.priorRoomId) {
     w.context.clientManager.getClient.mockReturnValue({ roomId: opts.priorRoomId });
@@ -342,6 +388,7 @@ describe("room:join in an Audio Room — ack and broadcast unchanged", () => {
     expect(ack).not.toHaveProperty("livestream");
     expect(ack).not.toHaveProperty("hostLive");
     expect(ack).not.toHaveProperty("hostAway");
+    expect(ack).not.toHaveProperty("playback");
   });
 });
 
@@ -626,6 +673,148 @@ describe("room:join in a private Livestream Room — the Viewer cap (3)", () => 
     const { context } = await join("livestream", 1, { state: stateOf(true) });
 
     expect(context.roomManager.state.get).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("room:join in a Livestream Room — the playback tier (limit 4)", () => {
+  const WEBRTC = { tier: "webrtc", hlsUrl: null };
+  const HLS = { tier: "hls", hlsUrl: null };
+  const LIMIT = 4;
+  const publicState = { id: ROOM, seatCount: 1, seatCountSource: "laravel", isPrivate: false };
+  const open: LivestreamHlsController[] = [];
+  const hls = () => {
+    const controller = hlsController(true);
+    open.push(controller);
+    return controller;
+  };
+
+  const mutable = config as unknown as Record<string, number>;
+  const original = mutable.LIVESTREAM_WEBRTC_VIEWER_LIMIT!;
+
+  beforeEach(() => {
+    mutable.LIVESTREAM_WEBRTC_VIEWER_LIMIT = LIMIT;
+  });
+  afterEach(() => {
+    mutable.LIVESTREAM_WEBRTC_VIEWER_LIMIT = original;
+    for (const controller of open.splice(0)) controller.stopAll();
+  });
+
+  // Flag off, the limit is a cap: the block below covers the refusal.
+  it.each([0, LIMIT])("flag off, %i sockets in: WebRTC, and no HLS Viewer is kept", async (size) => {
+    const { ack, context } = await join("livestream", size);
+
+    expect(ack.playback).toEqual(WEBRTC);
+    expect(context.livestreamHls.viewerCount(ROOM)).toBe(0);
+  });
+
+  it("the last place is WebRTC, the next Viewer is HLS; the Host takes no place", async () => {
+    const last = await join("livestream", LIMIT, { hls: hls(), hostSockets: ["remote-0"] });
+    expect(last.ack.playback).toEqual(WEBRTC);
+
+    const next = await join("livestream", LIMIT + 1, { hls: hls(), hostSockets: ["remote-0"] });
+    expect(next.ack.playback).toEqual(HLS);
+    expect(next.context.livestreamHls.isHlsViewer(ROOM, "socket-self")).toBe(true);
+    // The Host's producers are still told, as to everyone.
+    expect(next.ack.host).toMatchObject({ videoProducerId: "host-video" });
+  });
+
+  it("HLS Viewers take no WebRTC place", async () => {
+    const { ack } = await join("livestream", LIMIT + 5, {
+      hls: hls(),
+      hlsViewers: Array.from({ length: 6 }, (_, i) => `remote-${i}`),
+    });
+
+    expect(ack.playback).toEqual(WEBRTC);
+  });
+
+  it("two joins at once cannot both take the last place", async () => {
+    const controller = hls();
+    const w = world("livestream", LIMIT - 1);
+    w.context.livestreamHls = controller;
+    const sockets = w.context.io.sockets.adapter.rooms.get(ROOM)!;
+    const acks = await Promise.all(
+      [1, 2].map((n) => {
+        const socket = {
+          id: `new-${n}`,
+          data: { user: user(5_000 + n) },
+          join: vi.fn(() => sockets.add(`new-${n}`)),
+        };
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const handler = joinRoomHandler(socket as any, w.context as any);
+        return new Promise<Record<string, unknown>>((resolve) => {
+          void handler({ roomId: ROOM, seatCount: 1 }, (r) => resolve(r as Record<string, unknown>));
+        });
+      }),
+    );
+
+    expect(acks.map((a) => (a.playback as { tier: string }).tier).sort()).toEqual(["hls", "webrtc"]);
+  });
+
+  it("the Host is on WebRTC at any size", async () => {
+    const { ack } = await join("livestream", 2000, { hls: hls(), joiner: user(HOST_ID) });
+
+    expect(ack.playback).toEqual(WEBRTC);
+  });
+
+  it("a Viewer whose old WebRTC socket is still in reconnects on WebRTC; an old HLS one gives no place", async () => {
+    const back = await join("livestream", 50, { hls: hls(), ownSockets: ["remote-9"] });
+    expect(back.ack.playback).toEqual(WEBRTC);
+
+    const hlsAgain = await join("livestream", 50, {
+      hls: hls(),
+      ownSockets: ["remote-9"],
+      hlsViewers: ["remote-9"],
+    });
+    expect(hlsAgain.ack.playback).toEqual(HLS);
+  });
+
+  it("a private Room never enters the tier: a place under its cap is WebRTC, over it is refused", async () => {
+    const mutable = config as unknown as Record<string, number>;
+    mutable.LIVESTREAM_PRIVATE_VIEWER_CAP = LIMIT + 2;
+    try {
+      const state = { ...publicState, isPrivate: true };
+      const inside = await join("livestream", LIMIT + 2, { hls: hls(), state });
+      expect(inside.ack.playback).toEqual(WEBRTC);
+
+      const over = await join("livestream", LIMIT + 3, { hls: hls(), state });
+      expect(over.ack).toEqual({ success: false, error: "room_full", cap: LIMIT + 2 });
+      expect(over.context.livestreamHls.viewerCount(ROOM)).toBe(0);
+    } finally {
+      mutable.LIVESTREAM_PRIVATE_VIEWER_CAP = 3;
+    }
+  });
+
+  it("a Room locked while the join was running: WebRTC, whatever the stored flag said", async () => {
+    const controller = hls();
+    const { ack } = await join("livestream", 50, {
+      hls: controller,
+      state: publicState,
+      midJoin: () => controller.onPrivateChanged(ROOM, true),
+    });
+
+    expect(ack.playback).toEqual(WEBRTC);
+  });
+
+  it("tier on, but this box is a cascade edge of the Room: no HLS here, so the limit is a cap", async () => {
+    const inside = await join("livestream", LIMIT, { hls: hls(), state: publicState, isEdge: true });
+    expect(inside.ack.playback).toEqual(WEBRTC);
+
+    const over = await join("livestream", LIMIT + 1, { hls: hls(), state: publicState, isEdge: true });
+    expect(over.ack).toEqual({ success: false, error: "room_full", cap: LIMIT });
+  });
+
+  it("the lock was heard but could not be stored: no HLS, so the limit is a cap", async () => {
+    const controller = hls();
+    controller.onPrivateChanged(ROOM, true);
+    const { ack } = await join("livestream", LIMIT + 1, { hls: controller, state: publicState });
+
+    expect(ack).toEqual({ success: false, error: "room_full", cap: LIMIT });
+  });
+
+  it("a full public Room refuses nobody", async () => {
+    const { ack } = await join("livestream", 5_000, { hls: hls(), state: publicState });
+
+    expect(ack).toMatchObject({ success: true, playback: HLS });
   });
 });
 

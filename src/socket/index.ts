@@ -27,7 +27,8 @@ import { AutoCloseService, AutoCloseJob } from "@src/domains/room/auto-close/ind
 import { PresenceTracker } from "@src/domains/room/presence-tracker.js";
 import { StatusCoalescer } from "@src/domains/room/status-coalescer.js";
 import { RoomModeService } from "@src/domains/room/mode/room-mode.service.js";
-import { createBroadcastController } from "@src/domains/broadcast/index.js";
+import { createBroadcastController, MixerPortRegistry } from "@src/domains/broadcast/index.js";
+import { createLivestreamHls, listenForPrivateChanges } from "@src/domains/livestream-video/hls/index.js";
 import { finalizeLeave } from "@src/domains/room/leave-finalizer.js";
 import { closeRoomOps } from "@src/domains/room/room-op-queue.js";
 import { PresenceService } from "@src/domains/presence/index.js";
@@ -134,12 +135,21 @@ export async function initializeSocket(
   // broadcast HLS publish tier. When a Room flips to broadcast mode
   // the controller mixes seated speakers into one HLS stream → R2 → CDN. No-op
   // unless BROADCAST_HLS_ENABLED. Wired as the mode-transition REACT hook.
-  const broadcastController = createBroadcastController(roomManager);
+  const packagerPorts = new MixerPortRegistry();
+  const broadcastController = createBroadcastController(roomManager, packagerPorts);
   roomModeService.setTransitionHook((roomId, transition) =>
     broadcastController.onModeTransition(roomId, transition),
   );
   roomManager.setBroadcastClosedHook((roomId) =>
     broadcastController.onRoomClosed(roomId),
+  );
+
+  const livestreamHls = createLivestreamHls(io, roomManager, packagerPorts);
+  roomManager.setLivestreamHls(livestreamHls);
+  listenForPrivateChanges(io, roomManager);
+  // The one place every way out of a Room passes: leave, disconnect, kick and close.
+  io.sockets.adapter.on("leave-room", (roomId: string, socketId: string) =>
+    livestreamHls.removeViewer(roomId, socketId),
   );
 
   registerLiveRoomMover(
@@ -153,7 +163,9 @@ export async function initializeSocket(
           .getClientsInRoom(roomId)
           .flatMap(({ socketId }) => io.sockets.sockets.get(socketId) ?? []),
       whenDisconnectsReach,
-      whenBroadcastIdle: (roomId) => broadcastController.whenIdle(roomId),
+      whenBroadcastIdle: async (roomId) => {
+        await Promise.all([broadcastController.whenIdle(roomId), livestreamHls.whenIdle(roomId)]);
+      },
       // Not the presence tracker: it answers 0 when the fleet read fails.
       countPresent: async (roomId) => (await io.in(roomId).fetchSockets()).length,
       ownerOf: async (roomId) => {
@@ -233,6 +245,7 @@ export async function initializeSocket(
     presenceTracker,
     roomModeService,
     broadcastController,
+    livestreamHls,
     seatRepository,
     userSocketRepository,
     userRoomRepository,

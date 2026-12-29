@@ -31,6 +31,7 @@ import { CascadeRelay } from "@src/domains/cascade/cascade-relay.js";
 import { initRoomTicker } from "@src/domains/gift/roomTicker.js";
 import type { LaravelClient } from "@src/integrations/laravelClient.js";
 import type { BroadcastPublishController } from "@src/domains/broadcast/index.js";
+import type { LivestreamHlsController } from "@src/domains/livestream-video/hls/index.js";
 
 
 export interface BootstrapResult {
@@ -49,6 +50,7 @@ export interface BootstrapResult {
   statusCoalescer: StatusCoalescer;
   presenceService: PresenceService;
   broadcastController: BroadcastPublishController;
+  livestreamHls: LivestreamHlsController;
   /** gift-authority-tick-fanout 09: for starting the gift catalog cache. */
   laravelClient: LaravelClient;
 }
@@ -253,6 +255,7 @@ export async function bootstrapServer(): Promise<BootstrapResult> {
     statusCoalescer,
     presenceService: appContext.presenceService,
     broadcastController: appContext.broadcastController,
+    livestreamHls: appContext.livestreamHls,
     // gift-authority-tick-fanout 09: so index.ts can start the gift catalog
     // cache alongside startGiftFlags.
     laravelClient: appContext.laravelClient,

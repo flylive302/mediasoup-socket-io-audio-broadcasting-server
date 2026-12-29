@@ -5,6 +5,7 @@ import { Errors } from "@src/shared/errors.js";
 import { isClosedTransportError } from "@src/shared/closed-transport-error.js";
 import { logger } from "@src/infrastructure/logger.js";
 import { config } from "@src/config/index.js";
+import { RENDITIONS } from "./hls/video-hls-pipeline.js";
 import { gateVideoSetQuality } from "./livestream-video.gates.js";
 import { runInOrder, type ConsumerQualityState } from "./consumer-quality-state.js";
 import {
@@ -13,6 +14,8 @@ import {
   spatialLayerFor,
   type AppliedQuality,
 } from "./livestream-quality.js";
+
+const HLS_PICTURES = RENDITIONS.length;
 
 // Sound is never touched here: only this Viewer's own video consumer changes.
 export const videoSetQualityHandler = createHandler(
@@ -31,6 +34,12 @@ export const videoSetQualityHandler = createHandler(
       config.RATE_LIMIT_VIDEO_QUALITY_WINDOW_SECONDS,
     );
     if (!allowed) return { success: false, error: Errors.RATE_LIMITED };
+
+    // The player picks the rendition itself; the ack only says what this choice means.
+    if ("onHlsTier" in gate) {
+      const applied = resolveQuality(choice, network, qualityCeilings(), HLS_PICTURES);
+      return { success: true, data: { applied } };
+    }
 
     // EXECUTE
     const applied = resolveQuality(choice, network, qualityCeilings(), gate.hostLayers);

@@ -13,6 +13,7 @@ import {
 import { createHandler } from "@src/shared/handler.utils.js";
 import { emitToRoom, broadcastToRoom } from "@src/shared/room-emit.js";
 import { retryAsync } from "@src/shared/retry.js";
+import { isOnHlsTier } from "@src/domains/livestream-video/livestream-video.gates.js";
 import { Errors } from "@src/shared/errors.js";
 import { metrics } from "@src/infrastructure/metrics.js";
 import { seenRecently } from "@src/infrastructure/sentry/dedupe.js";
@@ -368,6 +369,10 @@ const audioConsumeHandler = createHandler(
       return { success: false, error: Errors.ROOM_NOT_FOUND };
     }
 
+    if (isOnHlsTier(roomId, socket.id, cluster, context)) {
+      return { success: false, error: Errors.CANNOT_CONSUME };
+    }
+
     // A video consumer here would get an audio ClientLeg (quality registry + RTP sweep).
     if (cluster.isVideoProducer(producerId)) {
       return { success: false, error: Errors.CANNOT_CONSUME };
@@ -463,7 +468,10 @@ const selfMuteHandler = createHandler(
     // input never dies — a paused (RTP-less) producer freezes the sample-synchronous
     // amix for ALL Listeners. The client mutes the mic locally; Opus DTX keeps the
     // stream audible-silent. Interactive mode keeps the server-side pause as before.
-    if (!context.broadcastController.isBroadcasting(roomId)) {
+    const feedsHls =
+      context.broadcastController.isBroadcasting(roomId) ||
+      (cluster?.kind === "livestream" && context.livestreamHls.isPublishing(roomId));
+    if (!feedsHls) {
       await producer.pause();
     }
     logger.debug(

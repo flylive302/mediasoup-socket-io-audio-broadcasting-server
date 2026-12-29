@@ -637,3 +637,48 @@ describe("LIVESTREAM_AWAY_TIMEOUT_MS (a Host who stays away)", () => {
     await expect(import("@src/config/index.js")).rejects.toThrow();
   });
 });
+
+describe("LIVESTREAM_HLS_ENABLED and LIVESTREAM_WEBRTC_VIEWER_LIMIT", () => {
+  const original = { ...process.env };
+  const R2 = {
+    HLS_R2_ENDPOINT: "https://acct.r2.test",
+    HLS_R2_ACCESS_KEY_ID: "id",
+    HLS_R2_SECRET_ACCESS_KEY: "secret",
+    HLS_R2_BUCKET: "bucket",
+    HLS_PUBLIC_BASE_URL: "https://live.test",
+  };
+
+  beforeEach(() => {
+    process.env = { ...REQUIRED_ENV } as NodeJS.ProcessEnv;
+    vi.resetModules();
+  });
+
+  afterEach(() => {
+    process.env = { ...original };
+    vi.resetModules();
+  });
+
+  it.each([[undefined], [""], ["false"]])("%s: off, and no R2 setting is asked for", async (value) => {
+    if (value !== undefined) process.env.LIVESTREAM_HLS_ENABLED = value;
+    const { config } = await import("@src/config/index.js");
+    expect(config.LIVESTREAM_HLS_ENABLED).toBe(false);
+    expect(config.LIVESTREAM_WEBRTC_VIEWER_LIMIT).toBe(300);
+  });
+
+  it("on with every R2 setting: accepted, without the audio tier", async () => {
+    Object.assign(process.env, R2, {
+      LIVESTREAM_HLS_ENABLED: "true",
+      LIVESTREAM_WEBRTC_VIEWER_LIMIT: "50",
+    });
+    const { config } = await import("@src/config/index.js");
+    expect(config.LIVESTREAM_HLS_ENABLED).toBe(true);
+    expect(config.BROADCAST_HLS_ENABLED).toBe(false);
+    expect(config.LIVESTREAM_WEBRTC_VIEWER_LIMIT).toBe(50);
+  });
+
+  it.each(Object.keys(R2))("on without %s: refused at start", async (missing) => {
+    Object.assign(process.env, R2, { LIVESTREAM_HLS_ENABLED: "true" });
+    delete process.env[missing];
+    await expect(import("@src/config/index.js")).rejects.toThrow();
+  });
+});

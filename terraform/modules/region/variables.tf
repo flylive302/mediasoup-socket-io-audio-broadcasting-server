@@ -217,6 +217,9 @@ variable "hls_r2_secret_access_key" {
   sensitive = true
 }
 
+variable "livestream_hls_enabled" { type = bool }
+variable "livestream_webrtc_viewer_limit" { type = number }
+
 variable "image_tag" {
   description = "Pinned image tag (sha-<commit8>) forwarded to the autoscaling module. Never \"latest\"."
   type        = string

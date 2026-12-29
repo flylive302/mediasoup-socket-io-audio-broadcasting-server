@@ -466,6 +466,23 @@ variable "hls_r2_secret_access_key" {
   default     = ""
 }
 
+variable "livestream_hls_enabled" {
+  description = "Enable the livestream HLS tier. Shares the HLS_R2_* settings with the broadcast HLS tier, so set those too"
+  type        = bool
+  default     = false
+}
+
+variable "livestream_webrtc_viewer_limit" {
+  description = "WebRTC Viewer limit for a livestream. null leaves the app default (300)"
+  type        = number
+  default     = null
+
+  validation {
+    condition     = var.livestream_webrtc_viewer_limit == null ? true : var.livestream_webrtc_viewer_limit >= 1 && floor(var.livestream_webrtc_viewer_limit) == var.livestream_webrtc_viewer_limit
+    error_message = "livestream_webrtc_viewer_limit must be null or a whole number >= 1."
+  }
+}
+
 # --- MSAB Application Config ---
 # These are non-sensitive app config that gets written to the boot .env file
 

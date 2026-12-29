@@ -7,10 +7,9 @@
  * two concurrent broadcast Rooms on one instance could both try to bind the
  * same local port, and the second one lost the real OS-level UDP bind.
  *
- * One registry is now shared by every Room's mixer on an instance
- * (constructed once in `createBroadcastController`), so allocation is
- * instance-wide rather than per-mixer. Ports are freed back to the shared
- * pool on release (mirrors the old per-mixer release behaviour) and reused.
+ * One registry is shared by every Room's mixer and every Livestream packager
+ * on an instance (constructed once in `initializeSocket`), so allocation is
+ * instance-wide. Ports are freed back to the shared pool on release and reused.
  */
 import { config } from "@src/config/index.js";
 import { metrics } from "@src/infrastructure/metrics.js";
@@ -18,7 +17,7 @@ import { metrics } from "@src/infrastructure/metrics.js";
 /** Default base port for FFmpeg RTP receive — clear of MEDIASOUP_RTC_MIN_PORT. */
 const DEFAULT_BASE_PORT = 5004;
 
-/** Step between candidate ports — leaves the odd port free for RTCP (unused: rtcpMux). */
+/** Leaves the odd port for RTCP: the Livestream packager uses it, `SpeakerMixer` does not (rtcpMux). */
 const PORT_STEP = 2;
 
 /** Thrown when the instance's mixer port pool is exhausted — must surface loudly. */

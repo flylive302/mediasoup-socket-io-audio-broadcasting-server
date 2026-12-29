@@ -1,5 +1,6 @@
 import type { RoomMediaCluster } from "@src/domains/media/roomMediaCluster.js";
 import type { LivestreamHostStatus } from "./livestream-host-away.js";
+import type { LivestreamPlayback } from "./hls/playback.js";
 import {
   qualityCeilings,
   videoLayerCount,
@@ -19,6 +20,8 @@ export interface LivestreamJoinView extends LivestreamHostStatus {
     hostLayers: number | null;
     ceilings: QualityCeilings;
   };
+  /** An HLS Viewer consumes nothing; `room:playbackChanged` follows when this changes. */
+  playback: LivestreamPlayback;
 }
 
 // EXECUTE (read-only): cost depends on the Host's producers, never on the Viewer count.
@@ -28,7 +31,7 @@ export function livestreamJoinView(
   seats: ReadonlyArray<{ seatIndex: number; userId: number }>,
   participantCount: number | null,
   hostStatus: LivestreamHostStatus,
-): LivestreamJoinView {
+): Omit<LivestreamJoinView, "playback"> {
   // The registry forgets the Host only while the Room is closing; room:closed follows.
   const seatZero = seats.find((s) => s.seatIndex === 0);
   const userId =

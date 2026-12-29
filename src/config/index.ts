@@ -67,6 +67,22 @@ export const giftFlagShapes = {
   GIFT_FLUSH_PARTITIONS: z.coerce.number().int().min(1).max(16),
 } as const;
 
+function hasHlsStorage(c: {
+  HLS_R2_ENDPOINT?: string | undefined;
+  HLS_R2_ACCESS_KEY_ID?: string | undefined;
+  HLS_R2_SECRET_ACCESS_KEY?: string | undefined;
+  HLS_R2_BUCKET?: string | undefined;
+  HLS_PUBLIC_BASE_URL?: string | undefined;
+}): boolean {
+  return Boolean(
+    c.HLS_R2_ENDPOINT &&
+      c.HLS_R2_ACCESS_KEY_ID &&
+      c.HLS_R2_SECRET_ACCESS_KEY &&
+      c.HLS_R2_BUCKET &&
+      c.HLS_PUBLIC_BASE_URL,
+  );
+}
+
 const configSchema = z.object({
   NODE_ENV: z
     .enum(["development", "production", "test"])
@@ -223,7 +239,11 @@ const configSchema = z.object({
     (v) => (v === "" || v === undefined ? undefined : v),
     z.coerce.number().int().positive().default(300),
   ),
-  // Viewers in one public Livestream Room: each one is a WebRTC consumer on the Room's one box.
+  // Delayed HLS stream for the Viewers of a public Livestream Room beyond the limit below.
+  // Uses the HLS_R2_* / HLS_PUBLIC_BASE_URL / HLS_FFMPEG_PATH / HLS_WORK_DIR of the audio tier.
+  LIVESTREAM_HLS_ENABLED: booleanEnvSchema,
+  // Viewers of one public Room on WebRTC (ADR 0072). The next one gets HLS, or "room_full"
+  // while LIVESTREAM_HLS_ENABLED is off.
   LIVESTREAM_WEBRTC_VIEWER_LIMIT: z.preprocess(
     (v) => (v === "" || v === undefined ? undefined : v),
     z.coerce.number().int().positive().default(300),
@@ -599,16 +619,13 @@ const configSchema = z.object({
       path: ["ROOM_BROADCAST_THRESHOLD_UP"],
     },
   )
+  .refine((c) => !c.LIVESTREAM_HLS_ENABLED || hasHlsStorage(c), {
+    message:
+      "LIVESTREAM_HLS_ENABLED=true requires HLS_R2_ENDPOINT, HLS_R2_ACCESS_KEY_ID, HLS_R2_SECRET_ACCESS_KEY, HLS_R2_BUCKET, and HLS_PUBLIC_BASE_URL.",
+    path: ["LIVESTREAM_HLS_ENABLED"],
+  })
   .refine(
-    (c) =>
-      !c.BROADCAST_HLS_ENABLED ||
-      Boolean(
-        c.HLS_R2_ENDPOINT &&
-          c.HLS_R2_ACCESS_KEY_ID &&
-          c.HLS_R2_SECRET_ACCESS_KEY &&
-          c.HLS_R2_BUCKET &&
-          c.HLS_PUBLIC_BASE_URL,
-      ),
+    (c) => !c.BROADCAST_HLS_ENABLED || hasHlsStorage(c),
     {
       message:
         "BROADCAST_HLS_ENABLED=true requires HLS_R2_ENDPOINT, HLS_R2_ACCESS_KEY_ID, HLS_R2_SECRET_ACCESS_KEY, HLS_R2_BUCKET, and HLS_PUBLIC_BASE_URL.",

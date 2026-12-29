@@ -25,19 +25,34 @@ export interface HlsUploader {
   removeRoom(roomId: string): Promise<void>;
 }
 
+/** Objects under any key prefix, for a publisher that must know whether an upload landed. */
+export interface HlsObjectStore {
+  /** False = the upload failed (already logged). Never rejects. */
+  put(prefix: string, fileName: string, body: Buffer): Promise<boolean>;
+  /** Best-effort: delete these files under the prefix. Never rejects. */
+  removeFiles(prefix: string, fileNames: string[]): Promise<void>;
+  /** Best-effort: delete every object under `<prefix>/`. Never rejects. */
+  removePrefix(prefix: string): Promise<void>;
+}
+
+/** S3's own limit for one list page and one delete call. */
+const MAX_KEYS_PER_CALL = 1000;
+
 export interface R2UploaderConfig {
   endpoint: string;
   accessKeyId: string;
   secretAccessKey: string;
   bucket: string;
+  /** Unset = no limit, the SDK's own default. */
+  requestTimeoutMs?: number;
 }
 
-export class R2HlsUploader implements HlsUploader {
+export class R2HlsUploader implements HlsUploader, HlsObjectStore {
   private readonly client: S3Client;
   private readonly bucket: string;
 
   constructor(
-    cfg: R2UploaderConfig,
+    private readonly cfg: R2UploaderConfig,
     private readonly logger: Logger,
     client?: S3Client,
   ) {
@@ -56,24 +71,61 @@ export class R2HlsUploader implements HlsUploader {
   }
 
   async upload(roomId: string, fileName: string, body: Buffer): Promise<void> {
+    await this.put(roomId, fileName, body);
+  }
+
+  async put(prefix: string, fileName: string, body: Buffer): Promise<boolean> {
     const { contentType, cacheControl } = hlsObjectHeaders(fileName);
     try {
       await this.client.send(
         new PutObjectCommand({
           Bucket: this.bucket,
-          Key: `${roomId}/${fileName}`,
+          Key: `${prefix}/${fileName}`,
           Body: body,
           ContentType: contentType,
           CacheControl: cacheControl,
         }),
+        ...this.limit(),
       );
+      return true;
     } catch (err) {
       metrics.hlsUploaderFailures.inc({ operation: "object_upload" });
       // REACT: a lost segment is a brief gap; never surface to the pipeline.
       this.logger.warn(
-        { err, roomId, fileName },
+        { err, roomId: prefix, fileName },
         "HlsUploader: object upload failed (Listeners may see a brief gap)",
       );
+      return false;
+    }
+  }
+
+  async removeFiles(prefix: string, fileNames: string[]): Promise<void> {
+    try {
+      await this.deleteKeys(fileNames.map((name) => `${prefix}/${name}`));
+    } catch (err) {
+      metrics.hlsUploaderFailures.inc({ operation: "room_cleanup" });
+      this.logger.warn({ err, prefix }, "HlsUploader: deleting old files failed");
+    }
+  }
+
+  async removePrefix(prefix: string): Promise<void> {
+    try {
+      let token: string | undefined;
+      do {
+        const listed = await this.client.send(
+          new ListObjectsV2Command({
+            Bucket: this.bucket,
+            Prefix: `${prefix}/`,
+            ...(token !== undefined && { ContinuationToken: token }),
+          }),
+          ...this.limit(),
+        );
+        await this.deleteKeys((listed.Contents ?? []).flatMap(({ Key }) => (Key ? [Key] : [])));
+        token = listed.IsTruncated ? listed.NextContinuationToken : undefined;
+      } while (token !== undefined);
+    } catch (err) {
+      metrics.hlsUploaderFailures.inc({ operation: "room_cleanup" });
+      this.logger.warn({ err, prefix }, "HlsUploader: prefix cleanup failed");
     }
   }
 
@@ -97,6 +149,28 @@ export class R2HlsUploader implements HlsUploader {
       metrics.hlsUploaderFailures.inc({ operation: "room_cleanup" });
       // The R2 lifecycle rule (1-day expiry) is the backstop if this fails.
       this.logger.warn({ err, roomId }, "HlsUploader: room cleanup failed");
+    }
+  }
+
+  private limit(): [] | [{ abortSignal: AbortSignal }] {
+    const ms = this.cfg.requestTimeoutMs;
+    return ms === undefined ? [] : [{ abortSignal: AbortSignal.timeout(ms) }];
+  }
+
+  /** A bulk delete answers 200 even when single keys failed; those are in `Errors`. */
+  private async deleteKeys(keys: string[]): Promise<void> {
+    for (let i = 0; i < keys.length; i += MAX_KEYS_PER_CALL) {
+      const result = await this.client.send(
+        new DeleteObjectsCommand({
+          Bucket: this.bucket,
+          Delete: { Objects: keys.slice(i, i + MAX_KEYS_PER_CALL).map((Key) => ({ Key })) },
+        }),
+        ...this.limit(),
+      );
+      const failed = result.Errors ?? [];
+      if (failed.length > 0) {
+        throw new Error(`${failed.length} object(s) not deleted, first: ${failed[0]?.Code}`);
+      }
     }
   }
 }
