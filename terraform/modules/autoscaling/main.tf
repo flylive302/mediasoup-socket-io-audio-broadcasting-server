@@ -464,6 +464,7 @@ resource "aws_cloudwatch_metric_alarm" "network_out_daily" {
   }
 
   alarm_actions = var.alarm_notification_topic_arn != "" ? [var.alarm_notification_topic_arn] : []
+  ok_actions    = var.alarm_notification_topic_arn != "" ? [var.alarm_notification_topic_arn] : []
 }
 
 # Rendered user-data script. Kept as a local (and exposed via the

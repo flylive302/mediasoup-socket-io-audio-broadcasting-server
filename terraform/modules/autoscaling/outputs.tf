@@ -28,7 +28,7 @@ output "workers_per_instance" {
 }
 
 output "alarm_names" {
-  description = "Names of every CloudWatch alarm this module declares (2 visibility-only connection alarms + 2 NLB/outage alarms, + the daily traffic alarm when network_out_alarm_bytes_per_day is set) — consumed by the root alarm_names output for scripts/verify-alarms.mjs"
+  description = "Names of every CloudWatch alarm this module declares (2 visibility-only connection alarms + 2 NLB/outage alarms + the daily traffic alarm when network_out_alarm_bytes_per_day is set) — consumed by the root alarm_names output for scripts/verify-alarms.mjs"
   value = concat(
     [
       aws_cloudwatch_metric_alarm.high_connections.alarm_name,

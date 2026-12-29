@@ -643,6 +643,11 @@ variable "network_out_alarm_bytes_per_day" {
   description = "Alarm when one region's fleet sends more than this many bytes in a day (spend guard). null creates no alarm"
   type        = number
   default     = null
+
+  validation {
+    condition     = var.network_out_alarm_bytes_per_day == null ? true : var.network_out_alarm_bytes_per_day > 0
+    error_message = "network_out_alarm_bytes_per_day must be null or > 0."
+  }
 }
 
 # --- MSAB Application Config ---
