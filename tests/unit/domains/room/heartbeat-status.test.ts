@@ -37,7 +37,7 @@ import { RoomManager } from "@src/domains/room/roomManager.js";
 
 // ─── Stubs ──────────────────────────────────────────────────────────
 
-function makeManager(present: number, isOwner = true) {
+function makeManager(present: number, isOwner = true, kind?: "audio" | "livestream") {
   const statusCoalescer = { submit: vi.fn(), flushNow: vi.fn(), forget: vi.fn() };
   const presenceTracker = {
     reconcile: vi.fn(async () => present),
@@ -68,6 +68,7 @@ function makeManager(present: number, isOwner = true) {
   // reports 2 active speakers (realtime-17b feeds this into the mode gate).
   (manager as unknown as { rooms: Map<string, unknown> }).rooms.set("r1", {
     getResumedAudioProducerCount: () => 2,
+    ...(kind && { kind }),
   });
   manager.setRoomRegistry(roomRegistry as never);
   manager.setRoomModeService(roomModeService as never);
@@ -114,6 +115,19 @@ describe("RoomManager ownership heartbeat → coalesced Laravel keep-alive (real
     await vi.advanceTimersByTimeAsync(HEARTBEAT_MS);
 
     expect(roomModeService.evaluate).toHaveBeenCalledWith("r1", 3, 2);
+    manager.stopOwnershipHeartbeat();
+  });
+
+  // The mode controller never promotes a Room without a speaker.
+  it.each([
+    ["livestream" as const, 0],
+    ["audio" as const, 2],
+  ])("a %s Room of 5,000 is evaluated with %i speakers", async (kind, speakers) => {
+    const { manager, roomModeService } = makeManager(5_000, true, kind);
+
+    await vi.advanceTimersByTimeAsync(HEARTBEAT_MS);
+
+    expect(roomModeService.evaluate).toHaveBeenCalledWith("r1", 5_000, speakers);
     manager.stopOwnershipHeartbeat();
   });
 

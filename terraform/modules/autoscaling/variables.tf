@@ -588,6 +588,23 @@ variable "hls_public_base_url" {
   default     = ""
 }
 
+variable "livestream_hls_enabled" {
+  description = "Enable the livestream HLS tier. Shares the HLS_R2_* settings with the broadcast HLS tier, so set those too"
+  type        = bool
+  default     = false
+}
+
+variable "livestream_webrtc_viewer_limit" {
+  description = "WebRTC Viewer limit for a livestream. null leaves the app default (300)"
+  type        = number
+  default     = null
+
+  validation {
+    condition     = var.livestream_webrtc_viewer_limit == null ? true : var.livestream_webrtc_viewer_limit >= 1 && floor(var.livestream_webrtc_viewer_limit) == var.livestream_webrtc_viewer_limit
+    error_message = "livestream_webrtc_viewer_limit must be null or a whole number >= 1."
+  }
+}
+
 variable "target_group_arn_suffix" {
   description = "ARN suffix of the NLB target group (for CloudWatch dimensions)"
   type        = string

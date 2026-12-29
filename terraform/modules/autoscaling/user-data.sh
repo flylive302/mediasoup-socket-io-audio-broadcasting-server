@@ -421,6 +421,12 @@ HLS_R2_BUCKET=${hls_r2_bucket}
 %{ if hls_public_base_url != "" ~}
 HLS_PUBLIC_BASE_URL=${hls_public_base_url}
 %{ endif ~}
+%{ if livestream_hls_enabled ~}
+LIVESTREAM_HLS_ENABLED=true
+%{ endif ~}
+%{ if livestream_webrtc_viewer_limit != null ~}
+LIVESTREAM_WEBRTC_VIEWER_LIMIT=${livestream_webrtc_viewer_limit}
+%{ endif ~}
 ENVEOF
 
 # --- Write secrets env file (0600) ---

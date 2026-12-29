@@ -22,7 +22,11 @@ import { Errors } from "@src/shared/errors.js";
 import { ensureWarm } from "@src/domains/gift/balanceSync.js";
 import { readLuckyNumberSnapshot } from "@src/domains/lucky-number/index.js";
 import { getVideoPlayerState } from "@src/domains/video-player/index.js";
-import { livestreamJoinView } from "@src/domains/livestream-video/livestream-join.js";
+import {
+  livestreamJoinView,
+  type LivestreamJoinView,
+} from "@src/domains/livestream-video/livestream-join.js";
+import { admitViewer } from "@src/domains/livestream-video/hls/admit-viewer.js";
 import { announceLivestreamEntry } from "@src/domains/livestream-video/livestream-entry.js";
 import {
   assertPrivateRoomHasPlace,
@@ -596,6 +600,7 @@ async function processJoin(
   }
 
   assertNotAbandoned(op);
+  if (isLivestream) admitViewer(roomId, socket.id, userId, isPrivate, context);
   socket.join(roomId);
 
   // Parallel Redis operations (safe — these use different Redis keys)
@@ -879,6 +884,12 @@ async function joinRoom(
   // REACT
   afterJoin(result, payload, socket, context);
 
+  // Read last: an event sent while the join was still running must not be undone by an older ack.
+  const livestream: LivestreamJoinView | null = result.livestream && {
+    ...result.livestream,
+    playback: context.livestreamHls.playbackOf(payload.roomId, socket.id),
+  };
+
   // Return flat — frontend reads response.rtpCapabilities directly
   return {
     success: true,
@@ -903,8 +914,8 @@ async function joinRoom(
     // paused), so it cannot anchor the offset; without this a phone whose clock
     // is off would land on the wrong second. Flag-gated like the rest.
     ...(config.VIDEO_PLAYER_ENABLED && { serverNow: Date.now() }),
-    // Livestream Rooms only: kind, viewerCount, host, hostLive, hostAway. An Audio Room's ack gains no key.
-    ...result.livestream,
+    // Livestream Rooms only: kind, viewerCount, host, hostLive, hostAway, playback. An Audio Room's ack gains no key.
+    ...livestream,
   } as HandlerResult;
 }
 

@@ -39,6 +39,8 @@ locals {
   # no abbreviation map (all names verified inside AWS length limits).
   # TAGS keep using var.project_name; only NAMES take the prefix.
   env_prefix = "${var.project_name}-${var.environment}"
+
+  hls_r2_keys_enabled = var.broadcast_hls_enabled || var.livestream_hls_enabled
 }
 
 # --- Customer-managed KMS key for SSM SecureString encryption ---
@@ -209,10 +211,10 @@ resource "aws_ssm_parameter" "cloudflare_turn_api_key" {
 }
 
 # --- realtime-09 broadcast HLS R2 keys ---
-# Only created when the broadcast tier is enabled — SSM rejects empty SecureString
+# Only created when an HLS tier is enabled — SSM rejects empty SecureString
 # values, and a disabled host's fetch_ssm gracefully returns "" for a missing param.
 resource "aws_ssm_parameter" "hls_r2_access_key_id" {
-  count       = var.broadcast_hls_enabled ? 1 : 0
+  count       = local.hls_r2_keys_enabled ? 1 : 0
   name        = "/${local.env_prefix}/hls-r2-access-key-id"
   description = "R2 Object Read/Write access key id for HLS publishing"
   type        = "SecureString"
@@ -225,7 +227,7 @@ resource "aws_ssm_parameter" "hls_r2_access_key_id" {
 }
 
 resource "aws_ssm_parameter" "hls_r2_secret_access_key" {
-  count       = var.broadcast_hls_enabled ? 1 : 0
+  count       = local.hls_r2_keys_enabled ? 1 : 0
   name        = "/${local.env_prefix}/hls-r2-secret-access-key"
   description = "R2 Object Read/Write secret access key for HLS publishing"
   type        = "SecureString"

@@ -83,9 +83,15 @@ variable "redis_auth_token" {
   sensitive   = true
 }
 
-# realtime-09 broadcast HLS R2 keys — only stored when the tier is enabled.
+# HLS R2 keys — stored when either HLS tier (broadcast or livestream) is enabled.
 variable "broadcast_hls_enabled" {
-  description = "Whether to create the broadcast HLS R2 SSM secrets"
+  description = "Whether the broadcast HLS tier is on (creates the HLS R2 SSM secrets)"
+  type        = bool
+  default     = false
+}
+
+variable "livestream_hls_enabled" {
+  description = "Whether the livestream HLS tier is on (creates the HLS R2 SSM secrets)"
   type        = bool
   default     = false
 }

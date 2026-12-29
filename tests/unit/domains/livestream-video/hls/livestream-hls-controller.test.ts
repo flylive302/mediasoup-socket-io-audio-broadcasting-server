@@ -1,0 +1,260 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  LAST_VIEWER_GRACE_MS,
+  LivestreamHlsController,
+  type HostInputs,
+  type LivestreamHlsDeps,
+} from "@src/domains/livestream-video/hls/livestream-hls-controller.js";
+
+const ROOM = "7";
+const LIVE: HostInputs = { videoProducerId: "v1", audioProducerId: "a1" };
+
+const logger = { debug() {}, info() {}, warn() {}, error() {} } as unknown as LivestreamHlsDeps["logger"];
+
+interface Run {
+  inputs: HostInputs;
+  url: string;
+  onLive(): void;
+  onFailed(reason: string): void;
+}
+
+/** `log` holds, in order, every start, stop and send. */
+function setup(opts: { enabled?: boolean; start?: () => Promise<void> } = {}) {
+  const log: string[] = [];
+  const runs: Run[] = [];
+  const host: { inputs: HostInputs | null } = { inputs: LIVE };
+  const createPackager = vi.fn<LivestreamHlsDeps["createPackager"]>((_roomId, inputs, events) => {
+    const n = runs.length + 1;
+    runs.push({ inputs, url: `url-${n}`, ...events });
+    return {
+      url: `url-${n}`,
+      packager: {
+        start: async () => {
+          log.push(`start ${n}`);
+          await opts.start?.();
+        },
+        stop: async () => void log.push(`stop ${n}`),
+      },
+    };
+  });
+  const hls = new LivestreamHlsController({
+    enabled: opts.enabled ?? true,
+    hostInputs: () => host.inputs,
+    createPackager,
+    emit: (ids, _event, { roomId, playback }) => {
+      expect(roomId).toBe(ROOM);
+      expect(playback.tier).toBe("hls");
+      log.push(`tell ${ids.join("+")} ${playback.hlsUrl}`);
+    },
+    logger,
+  });
+  return { hls, log, runs, host, createPackager };
+}
+
+const settle = () => vi.advanceTimersByTimeAsync(0);
+
+async function liveRoom(opts?: Parameters<typeof setup>[0]) {
+  const world = setup(opts);
+  world.hls.addViewer(ROOM, "s1");
+  await settle();
+  world.runs[0]!.onLive();
+  world.log.length = 0;
+  return world;
+}
+
+beforeEach(() => vi.useFakeTimers());
+afterEach(() => vi.useRealTimers());
+
+describe("the packager follows the HLS audience", () => {
+  it("off: no packager, no timer, everyone on WebRTC, whatever is called", async () => {
+    const { hls, createPackager, log } = setup({ enabled: false });
+
+    hls.addViewer(ROOM, "s1");
+    hls.onHostChanged(ROOM);
+    hls.onPrivateChanged(ROOM, true);
+    hls.removeViewer(ROOM, "s1");
+    await vi.advanceTimersByTimeAsync(120_000);
+
+    expect(createPackager).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+    expect(log).toEqual([]);
+    expect(hls.playbackOf(ROOM, "s1")).toEqual({ tier: "webrtc", hlsUrl: null });
+    expect(hls.isPublishing(ROOM)).toBe(false);
+    expect(hls.isPrivate(ROOM)).toBe(false);
+  });
+
+  it("the first Viewer starts one; the URL is told when it plays, later Viewers read it at once", async () => {
+    const { hls, log, runs } = setup();
+
+    hls.addViewer(ROOM, "s1");
+    hls.addViewer(ROOM, "s2");
+    await settle();
+    expect(log).toEqual(["start 1"]);
+    expect(hls.playbackOf(ROOM, "s1")).toEqual({ tier: "hls", hlsUrl: null });
+
+    runs[0]!.onLive();
+    expect(log).toEqual(["start 1", "tell s1+s2 url-1"]);
+    hls.addViewer(ROOM, "s3");
+    await settle();
+    expect(hls.playbackOf(ROOM, "s3")).toEqual({ tier: "hls", hlsUrl: "url-1" });
+    expect(log).toHaveLength(2);
+  });
+
+  it("the last Viewer leaves: it runs on for the grace, then stops, and nothing is left", async () => {
+    const { hls, log } = await liveRoom();
+
+    hls.removeViewer(ROOM, "s1");
+    await vi.advanceTimersByTimeAsync(LAST_VIEWER_GRACE_MS - 1);
+    expect(log).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+
+    expect(log).toEqual(["stop 1"]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("a Viewer within the grace keeps the same stream", async () => {
+    const { hls, log } = await liveRoom();
+
+    hls.removeViewer(ROOM, "s1");
+    await vi.advanceTimersByTimeAsync(LAST_VIEWER_GRACE_MS / 2);
+    hls.addViewer(ROOM, "s2");
+    await vi.advanceTimersByTimeAsync(LAST_VIEWER_GRACE_MS * 2);
+
+    expect(log).toEqual([]);
+    expect(hls.playbackOf(ROOM, "s2").hlsUrl).toBe("url-1");
+  });
+
+  it("a socket that was never an HLS Viewer changes nothing", async () => {
+    const { hls, log } = await liveRoom();
+
+    hls.removeViewer(ROOM, "webrtc-socket");
+    hls.removeViewer("another-room", "s1");
+    await vi.advanceTimersByTimeAsync(LAST_VIEWER_GRACE_MS * 2);
+
+    expect(log).toEqual([]);
+  });
+});
+
+describe("the picture stops: Viewers are told first", () => {
+  it.each([
+    ["the Host goes away", (w: Awaited<ReturnType<typeof liveRoom>>) => {
+      w.host.inputs = null;
+      w.hls.onHostChanged(ROOM);
+    }],
+    ["the Room closes", (w: Awaited<ReturnType<typeof liveRoom>>) => w.hls.onRoomClosed(ROOM)],
+    ["the server stops", (w: Awaited<ReturnType<typeof liveRoom>>) => w.hls.stopAll()],
+    ["the Room is locked", (w: Awaited<ReturnType<typeof liveRoom>>) => w.hls.onPrivateChanged(ROOM, true)],
+  ])("%s", async (_name, stop) => {
+    const world = await liveRoom();
+
+    stop(world);
+    // In the same tick, before any work.
+    expect(world.log).toEqual(["tell s1 null"]);
+    expect(world.hls.isPublishing(ROOM)).toBe(false);
+
+    await world.hls.whenIdle();
+    expect(world.log).toEqual(["tell s1 null", "stop 1"]);
+  });
+
+  it("the Host comes back: a new packager and a new URL", async () => {
+    const { hls, host, log, runs } = await liveRoom();
+    host.inputs = null;
+    hls.onHostChanged(ROOM);
+    await settle();
+    log.length = 0;
+
+    host.inputs = { videoProducerId: "v2", audioProducerId: "a2" };
+    hls.onHostChanged(ROOM);
+    await settle();
+    runs[1]!.onLive();
+
+    expect(log).toEqual(["start 2", "tell s1 url-2"]);
+  });
+
+  it("unlocked again: the stream comes back", async () => {
+    const { hls, log } = await liveRoom();
+    hls.onPrivateChanged(ROOM, true);
+    await settle();
+    hls.onPrivateChanged(ROOM, false);
+    await settle();
+
+    expect(log).toEqual(["tell s1 null", "stop 1", "start 2"]);
+  });
+
+  it("the Room closes while the packager starts: it is stopped after, and never announced", async () => {
+    let started = () => {};
+    const { hls, log, runs } = setup({ start: () => new Promise((r) => (started = r)) });
+    hls.addViewer(ROOM, "s1");
+    await settle();
+
+    hls.onRoomClosed(ROOM);
+    runs[0]!.onLive();
+    started();
+    await hls.whenIdle(ROOM);
+
+    expect(log).toEqual(["start 1", "stop 1"]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("after stopAll nobody is added", async () => {
+    const { hls, createPackager } = setup();
+    hls.stopAll();
+    hls.addViewer(ROOM, "s1");
+    await settle();
+
+    expect(createPackager).not.toHaveBeenCalled();
+    expect(hls.enabled).toBe(false);
+  });
+});
+
+describe("the periodic check repairs what had no signal", () => {
+  it("a mic that opens or is muted restarts the packager with what is there now", async () => {
+    const { host, log, runs } = await liveRoom();
+
+    host.inputs = { videoProducerId: "v1", audioProducerId: null };
+    await vi.advanceTimersByTimeAsync(1_000);
+
+    expect(log).toEqual(["tell s1 null", "stop 1", "start 2"]);
+    expect(runs[1]!.inputs.audioProducerId).toBeNull();
+  });
+
+  it("Viewers who came before the Host's picture get a stream once there is one", async () => {
+    const { hls, host, log } = setup();
+    host.inputs = null;
+    hls.addViewer(ROOM, "s1");
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(log).toEqual([]);
+
+    host.inputs = LIVE;
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(log).toEqual(["start 1"]);
+  });
+});
+
+describe("a packager that breaks", () => {
+  it("Viewers are told, it is cleaned up, and a new one starts after a growing delay", async () => {
+    const { log, runs } = await liveRoom();
+
+    runs[0]!.onFailed("ffmpeg exited");
+    await settle();
+    expect(log).toEqual(["tell s1 null", "stop 1"]);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(log).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(log.at(-1)).toBe("start 2");
+
+    runs[1]!.onFailed("ffmpeg exited");
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(log.at(-1)).toBe("stop 2");
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(log.at(-1)).toBe("start 3");
+  });
+
+  it("a start that throws is stopped too, so its ports and files are given back", async () => {
+    const { hls, log } = setup({ start: () => Promise.reject(new Error("no ports")) });
+    hls.addViewer(ROOM, "s1");
+    await hls.whenIdle();
+
+    expect(log).toEqual(["start 1", "stop 1"]);
+  });
+});

@@ -717,6 +717,7 @@ export class EventRouter {
   }
 
   private async applyRoomPrivate(roomId: string, isPrivate: boolean): Promise<void> {
+    this.roomManager?.onRoomPrivateChanged(roomId, isPrivate);
     try {
       await this.roomStateRepo!.setPrivate(roomId, isPrivate);
     } catch (err) {

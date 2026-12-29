@@ -19,7 +19,8 @@ function fmt(n, digits = 1) {
 /** Per-Viewer figures from one step's host readouts against the idle baseline. */
 export function derivePerViewer(step, baseline) {
   const host = step.evaluation?.host;
-  const viewers = step.fleet.viewersConnected;
+  // With an HLS tier, only WebRTC Viewers load MSAB's media path.
+  const viewers = step.fleet.webrtcViewers ?? step.fleet.viewersConnected;
   const out = {
     usdPerViewerHourBots: step.fleet.gbPerViewerHour === null ? null : step.fleet.gbPerViewerHour * EGRESS_USD_PER_GB,
     prdUsdPerViewerHour: PRD_USD_PER_VIEWER_HOUR[step.mode] ?? null,
@@ -77,7 +78,7 @@ export class VideoRunRecorder {
       return `| ${[
         s.stepIndex,
         `${s.rooms} × ${s.viewersPerRoom}`,
-        `${f.videoConsumersActive} / ${f.viewersExpected}`,
+        `${f.videoConsumersActive} / ${s.hls?.expected.webrtc ?? f.viewersExpected}`,
         e.verdict,
         why,
         fmt(h?.hostCpuPct),
@@ -130,9 +131,41 @@ export class VideoRunRecorder {
       '',
       ...knee,
       '',
+      ...(cfg.hls ? hlsSection(steps) : []),
     ].join('\n');
     await writeFile(this.summaryPath, md);
   }
+}
+
+function hlsSection(steps) {
+  const header =
+    '| Step | WebRTC / HLS expected | WebRTC / HLS acked | HLS with a segment | First segment p50 / max ms | Segments | kbps / HLS Viewer | Failed fetches | Stalls / stalled at end | Live delay mean / max ms | HLS checks |\n' +
+    '|' + '---|'.repeat(11);
+  const rows = steps.map((s) => {
+    const h = s.hls;
+    return `| ${[
+      s.stepIndex,
+      `${h.expected.webrtc} / ${h.expected.hls}`,
+      `${h.acked.webrtc} / ${h.acked.hls}`,
+      h.viewersWithSegment,
+      `${fmt(h.firstSegmentMs.p50, 0)} / ${fmt(h.firstSegmentMs.max, 0)}`,
+      h.segments,
+      fmt(h.kbpsPerViewer, 0),
+      h.failedFetches,
+      `${h.stalls} / ${h.stalledNow}`,
+      `${fmt(h.liveDelayMs.mean, 0)} / ${fmt(h.liveDelayMs.max, 0)}`,
+      h.failures.join('; ') || 'OK',
+    ].join(' | ')} |`;
+  });
+  return [
+    '## HLS tier',
+    '',
+    'Per-Viewer figures above divide by WebRTC Viewers only; the Viewer counts include HLS Viewers.',
+    '',
+    header,
+    ...rows,
+    '',
+  ];
 }
 
 // VOID never hides a gate that also tripped.

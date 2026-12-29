@@ -6,7 +6,7 @@
 //   { cmd: 'add', bots, staggerMs, awaitStart } → { type: 'added', producers: [{ roomId, videoProducerId }] }
 //       awaitStart: wait for every bot's start() (used for Hosts, whose
 //       producer ids the parent relays to later Viewers)
-//   { cmd: 'stats' }  → { type: 'stats', counters, rx, cpuMicros, hosts, timeUpsets }
+//   { cmd: 'stats' }  → { type: 'stats', counters, rx, cpuMicros, hosts, hls, timeUpsets }
 //   { cmd: 'stop' }   → { type: 'stopped' }
 
 import { startTimeWatch } from './bot-box-time.mjs';
@@ -27,6 +27,15 @@ const counters = {
   audioFramesReceived: 0,
   errors: 0,
   joinLatenciesMs: [],
+  webrtcViewers: 0,
+  hlsViewers: 0,
+  hlsSegments: 0,
+  hlsBytes: 0,
+  hlsFailedFetches: 0,
+  hlsStalls: 0,
+  hlsLiveDelaySumMs: 0,
+  hlsLiveDelaySamples: 0,
+  hlsFirstSegmentMs: [],
 };
 
 function log(line) {
@@ -73,9 +82,21 @@ async function readStats() {
     if (b.role !== 'host' || !b.videoProducer) continue;
     hosts.push({ roomId: b.roomId, layers: await b.senderLayers().catch(() => null) });
   }
+  const hlsClients = viewers.map((b) => b.hls).filter(Boolean);
+  // Before the counters are copied: checkStall() adds an ongoing stall to them.
+  const hls = {
+    stalledNow: hlsClients.filter((h) => h.checkStall()).length,
+    liveDelaysMs: hlsClients.map((h) => h.liveDelayMs).filter((ms) => ms !== null),
+  };
   const cpu = process.cpuUsage();
   return {
-    counters: { ...counters, joinLatenciesMs: [...counters.joinLatenciesMs], canaryFramesBySize: { ...counters.canaryFramesBySize } },
+    counters: {
+      ...counters,
+      joinLatenciesMs: [...counters.joinLatenciesMs],
+      canaryFramesBySize: { ...counters.canaryFramesBySize },
+      hlsFirstSegmentMs: [...counters.hlsFirstSegmentMs],
+    },
+    hls,
     rx,
     cpuMicros: cpu.user + cpu.system,
     hosts,

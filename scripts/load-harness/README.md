@@ -155,6 +155,10 @@ node run-join-cost.mjs --config config.join-cost-c7i-xlarge.json
 node bot-cpu-probe.mjs --config config.video-smoke-480p.json --viewers 40 --processes 2
 ```
 
+### HLS tier mode
+
+A config with `"hls": { "webrtcViewerLimit": N }` checks that each Room's first N Viewers are put on WebRTC and the rest watch HLS (`config.video-hls-smoke.json`; `--dry-run` prints the target env, and N there must be the target's limit). Viewers join one at a time; an HLS Viewer (`src/hls-viewer.mjs`) makes no transport and downloads the top variant's segments. A step fails when the acked split differs from the expected one, an HLS Viewer has no segment by the end of the hold, or any HLS Viewer went more than 6 s without a new segment. The first step (at N) must show no packager and no HLS Viewer: the harness checks the Viewers, you check on the target that no packager started. Per-Viewer WebRTC figures divide by WebRTC Viewers only. A step VOID only for a clock step or freeze does not stop this ramp. Live delay compares the bot box's clock with the packager's.
+
 ### How a video run works
 
 Since ticket 09 MSAB asks Laravel who owns a Room and what kind it is. The harness answers in Laravel's place:
@@ -272,6 +276,7 @@ in ap-south-1 read 2026-12-15: spot vCPU (`L-34B43A08`) 512, on-demand (`L-1216C
 | File | Load | Notes |
 |---|---|---|
 | `config.video-smoke-{360p,480p,simulcast}.json` | 1 Room × (1 Host + 6 Viewers, 2 canaries), 150 s | local MSAB, no Prometheus; prefixes `vr03sm360` / `vr03sm480` / `vr03smsim` |
+| `config.video-hls-smoke.json` | 1 Room, 3 → 6 Viewers, WebRTC limit 3, 120 s holds | local MSAB with the HLS tier on, no Prometheus; prefix `vr18hls` |
 | `config.video-ramp-{360p,480p,simulcast}-c7i-xlarge.json` | 6 Rooms, 17 → 700 Viewers per Room (102 → 4,200 Viewers), 600 s holds | run day; identical steps, own prefix each (`vr03v360`, `vr03v480`, `vr03vsim`) |
 | `config.join-cost-smoke.json` | 10 → 25 → 50 members | local |
 | `config.join-cost-livestream-smoke.json` | 50 → 300 members at 20 joins/s, Livestream Room, entry-cap verdict | local (needs stub) |

@@ -502,6 +502,9 @@ locals {
     hls_r2_bucket                 = var.hls_r2_bucket
     hls_public_base_url           = var.hls_public_base_url
 
+    livestream_hls_enabled         = var.livestream_hls_enabled
+    livestream_webrtc_viewer_limit = var.livestream_webrtc_viewer_limit
+
     # ticket 39 — per-instance DNS + TLS.
     manage_instance_dns = var.manage_instance_dns
     audio_domain        = var.audio_domain

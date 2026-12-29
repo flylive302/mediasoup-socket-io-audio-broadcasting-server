@@ -211,6 +211,8 @@ module "region_mumbai" {
   hls_public_base_url                   = var.hls_public_base_url
   hls_r2_access_key_id                  = var.hls_r2_access_key_id
   hls_r2_secret_access_key              = var.hls_r2_secret_access_key
+  livestream_hls_enabled                = var.livestream_hls_enabled
+  livestream_webrtc_viewer_limit        = var.livestream_webrtc_viewer_limit
   fleet_size                            = var.fleet_size
   alerts_topic_arn                      = module.alerting.alerts_topic_arn
 
@@ -324,6 +326,8 @@ module "region_frankfurt" {
   hls_public_base_url                   = var.hls_public_base_url
   hls_r2_access_key_id                  = var.hls_r2_access_key_id
   hls_r2_secret_access_key              = var.hls_r2_secret_access_key
+  livestream_hls_enabled                = var.livestream_hls_enabled
+  livestream_webrtc_viewer_limit        = var.livestream_webrtc_viewer_limit
   fleet_size                            = var.fleet_size
   alerts_topic_arn                      = module.alerting.alerts_topic_arn
 
@@ -417,6 +421,8 @@ module "region_singapore" {
   hls_public_base_url                   = var.hls_public_base_url
   hls_r2_access_key_id                  = var.hls_r2_access_key_id
   hls_r2_secret_access_key              = var.hls_r2_secret_access_key
+  livestream_hls_enabled                = var.livestream_hls_enabled
+  livestream_webrtc_viewer_limit        = var.livestream_webrtc_viewer_limit
   fleet_size                            = var.fleet_size
   alerts_topic_arn                      = module.alerting.alerts_topic_arn
 

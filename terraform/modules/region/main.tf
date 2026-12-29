@@ -177,6 +177,7 @@ module "ssm" {
   redis_auth_token              = var.redis_auth_token
 
   broadcast_hls_enabled    = var.broadcast_hls_enabled
+  livestream_hls_enabled   = var.livestream_hls_enabled
   hls_r2_access_key_id     = var.hls_r2_access_key_id
   hls_r2_secret_access_key = var.hls_r2_secret_access_key
 
@@ -268,6 +269,9 @@ module "autoscaling" {
   hls_r2_endpoint       = var.hls_r2_endpoint
   hls_r2_bucket         = var.hls_r2_bucket
   hls_public_base_url   = var.hls_public_base_url
+
+  livestream_hls_enabled         = var.livestream_hls_enabled
+  livestream_webrtc_viewer_limit = var.livestream_webrtc_viewer_limit
 
   # ticket 39 — per-instance DNS. Non-sensitive: hostname suffix + zone id only;
   # the actual Cloudflare API token is fetched at boot from SSM (never passed

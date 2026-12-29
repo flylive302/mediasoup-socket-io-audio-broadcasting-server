@@ -16,7 +16,6 @@
  * Self-mute never reaches here — the producer stays live (DTX), so the SDP and
  * topology are unchanged.
  */
-import { spawn, type ChildProcess } from "node:child_process";
 import { readFile, writeFile, readdir, mkdir, rm } from "node:fs/promises";
 import { watch, type FSWatcher } from "node:fs";
 import { join } from "node:path";
@@ -31,8 +30,8 @@ import {
   type HlsOutputConfig,
 } from "./hls-pipeline.js";
 import type { HlsUploader } from "./hls-uploader.js";
+import { FfmpegProcess } from "./ffmpeg-process.js";
 import { reactError } from "@src/shared/react-error.js";
-import { metrics } from "@src/infrastructure/metrics.js";
 
 export interface HlsPublisherOptions {
   roomId: string;
@@ -44,7 +43,7 @@ export interface HlsPublisherOptions {
 }
 
 export class HlsPublisher {
-  private ffmpeg: ChildProcess | null = null;
+  private ffmpeg: FfmpegProcess | null = null;
   private watcher: FSWatcher | null = null;
   /** Next media-segment index — continues across restarts so numbering is monotonic. */
   private startNumber = 0;
@@ -64,15 +63,6 @@ export class HlsPublisher {
   private processing = false;
   private dirty = false;
   private stopped = false;
-  /**
-   * Metrics-only bookkeeping: which FFmpeg children we killed
-   * ourselves (stop() / restart()'s SIGKILL), so the exit reason label isn't
-   * fooled by a coincidental SIGKILL from elsewhere — e.g. the kernel OOM
-   * killer, which a saturation alarm specifically needs to see as
-   * "unexpected". Read only by the exit handler; never consulted by any
-   * control-flow decision.
-   */
-  private readonly killedByUs = new WeakSet<ChildProcess>();
 
   constructor(
     private readonly opts: HlsPublisherOptions,
@@ -152,58 +142,23 @@ export class HlsPublisher {
     };
     const args = buildFfmpegArgs(inputCount, cfg);
 
-    const proc = spawn(this.opts.ffmpegPath, args, { stdio: ["ignore", "ignore", "pipe"] });
+    const proc: FfmpegProcess = new FfmpegProcess({
+      ffmpegPath: this.opts.ffmpegPath,
+      args,
+      roomId: this.opts.roomId,
+      logger: this.logger,
+      // The controller's lifecycle owns recovery, on the next mode/seat evaluation.
+      unexpectedExitMessage: "HlsPublisher: ffmpeg exited unexpectedly",
+      isStopping: () => this.stopped,
+      onExit: () => {
+        if (this.ffmpeg === proc) this.ffmpeg = null;
+      },
+    });
     this.ffmpeg = proc;
-    metrics.hlsPublishersActive.inc();
-    // Metrics-only backstop: guarantee exactly one dec() per spawned proc even
-    // if 'exit' never fires (e.g. the binary can't be launched at all) — 'close'
-    // is documented to always follow 'exit' or 'error'. Purely additive
-    // bookkeeping; changes no control flow.
-    let activeGaugeHeld = true;
-    const releaseActiveGauge = () => {
-      if (activeGaugeHeld) {
-        activeGaugeHeld = false;
-        metrics.hlsPublishersActive.dec();
-      }
-    };
-
-    proc.stderr?.on("data", (chunk: Buffer) => {
-      // FFmpeg runs at -loglevel warning, so anything on stderr is already a
-      // warning/error worth surfacing (jitter, PTS discontinuity, buffer
-      // underrun) — log at warn so it's visible at prod's info level, not
-      // swallowed at debug.
-      this.logger.warn(
-        { roomId: this.opts.roomId, ffmpeg: chunk.toString().trim() },
-        "ffmpeg",
-      );
-    });
-    proc.on("exit", (code, signal) => {
-      if (this.ffmpeg === proc) this.ffmpeg = null;
-      releaseActiveGauge();
-      // "expected" = we killed it ourselves (stop() or a debounced restart(),
-      // tracked via killedByUs) or the publisher is already stopping.
-      // Deliberately NOT `signal === "SIGKILL"` alone — the kernel OOM killer
-      // also sends SIGKILL, and a saturation alarm specifically needs that
-      // case to read "unexpected".
-      const expected = this.stopped || this.killedByUs.has(proc);
-      metrics.hlsPublisherExits.inc({ reason: expected ? "expected" : "unexpected" });
-      // An unexpected exit (not our kill) while still publishing — log; the
-      // controller's lifecycle owns recovery on the next mode/seat evaluation.
-      if (!this.stopped && signal !== "SIGKILL") {
-        this.logger.warn(
-          { roomId: this.opts.roomId, code, signal },
-          "HlsPublisher: ffmpeg exited unexpectedly",
-        );
-      }
-    });
-    proc.on("close", releaseActiveGauge);
   }
 
   private killFfmpeg(): void {
-    if (this.ffmpeg && !this.ffmpeg.killed) {
-      this.killedByUs.add(this.ffmpeg);
-      this.ffmpeg.kill("SIGKILL");
-    }
+    this.ffmpeg?.kill();
     this.ffmpeg = null;
   }
 

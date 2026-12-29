@@ -144,6 +144,52 @@ run "hls_r2_parameters_use_the_customer_managed_key_when_enabled" {
 }
 
 # -----------------------------------------------------------------------------
+# The livestream HLS tier shares the R2 keys, so it must create them on its own.
+# -----------------------------------------------------------------------------
+run "hls_r2_parameters_exist_for_the_livestream_tier_alone" {
+  command = apply
+
+  module {
+    source = "./modules/ssm"
+  }
+
+  variables {
+    broadcast_hls_enabled    = false
+    livestream_hls_enabled   = true
+    hls_r2_access_key_id     = "test-r2-access-key-id"
+    hls_r2_secret_access_key = "test-r2-secret-access-key"
+  }
+
+  assert {
+    condition     = length(aws_ssm_parameter.hls_r2_access_key_id) == 1 && length(aws_ssm_parameter.hls_r2_secret_access_key) == 1
+    error_message = "livestream_hls_enabled alone must create both HLS R2 parameters"
+  }
+
+  assert {
+    condition     = contains(keys(output.parameter_names), "hls_r2_access_key_id") && contains(keys(output.parameter_names), "hls_r2_secret_access_key") && contains(keys(output.parameter_arns), "hls_r2_access_key_id") && contains(keys(output.parameter_arns), "hls_r2_secret_access_key")
+    error_message = "Both output maps must list the HLS R2 parameters for the livestream tier"
+  }
+}
+
+run "hls_r2_parameters_are_absent_when_both_tiers_are_off" {
+  command = plan
+
+  module {
+    source = "./modules/ssm"
+  }
+
+  variables {
+    broadcast_hls_enabled  = false
+    livestream_hls_enabled = false
+  }
+
+  assert {
+    condition     = length(aws_ssm_parameter.hls_r2_access_key_id) == 0 && length(aws_ssm_parameter.hls_r2_secret_access_key) == 0
+    error_message = "With both HLS tiers off, no HLS R2 parameter may exist"
+  }
+}
+
+# -----------------------------------------------------------------------------
 # JWT rotation overlap (aws-production/28). The AWS tree had no equivalent of
 # terraform-vultr's jwt_secret_previous, so a JWT rotation here would have been
 # a full audio outage: Laravel flips its signing key instantly, this fleet only

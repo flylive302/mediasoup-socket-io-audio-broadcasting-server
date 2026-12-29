@@ -3,7 +3,8 @@
 // Opus sound, src/video-bot.mjs) and a growing crowd of Viewers; a few
 // Viewers per Room are canaries that decode and count frames. Each step:
 // scale up → warm up → hold → record bot-side and host-side figures → apply
-// the stop rule (src/video-queries.mjs).
+// the stop rule (src/video-queries.mjs). A config with an `hls` block also checks
+// which Viewers were put on WebRTC and which on HLS (README § HLS tier mode).
 //
 // Usage:
 //   LOAD_HARNESS_ALLOW_TARGET=<host> LOAD_JWT_SECRET=<secret> [LOAD_INTERNAL_KEY=<key>] \
@@ -26,6 +27,7 @@ import { scrapeSelfChecks, selfCheckDelta } from './src/msab-scrape.mjs';
 import { evaluateVideoStep, readHostFigures } from './src/video-queries.mjs';
 import { registerOwner as registerOwnerAt, stubUrl as stubUrlOf } from './src/stub-owner.mjs';
 import { VideoRunRecorder } from './src/video-recorder.mjs';
+import { HLS_STALL_MS } from './src/hls-viewer.mjs';
 
 // vCPU per Viewer measured by bot-cpu-probe.mjs (README § Bot box sizing). Every
 // wrtc Viewer decodes, sink or not. Simulcast uses the 480p figure: a Viewer on
@@ -57,6 +59,11 @@ if (prom && !region) throw new Error('config.target.region is required when prom
 const holdSeconds = config.ramp.holdSeconds ?? 600;
 const warmupSeconds = config.ramp.warmupSeconds ?? 30;
 const canariesPerRoom = config.fleet?.canariesPerRoom ?? 2;
+const webrtcLimit = config.hls?.webrtcViewerLimit ?? null;
+if (config.hls && !(Number.isInteger(webrtcLimit) && webrtcLimit >= 1)) {
+  throw new Error('config.hls.webrtcViewerLimit must be a positive integer.');
+}
+const webrtcViewersIn = (viewers) => (webrtcLimit === null ? viewers : Math.min(viewers, webrtcLimit));
 const sleep = (s) => new Promise((r) => setTimeout(r, s * 1000));
 const timeWatch = startTimeWatch();
 
@@ -69,7 +76,9 @@ function dryRun() {
   console.table(config.ramp.steps.map((s) => ({ ...s, viewers: s.rooms * s.viewersPerRoom, hosts: s.rooms })));
   if (holdSeconds < 600) console.warn(`⚠️ holdSeconds=${holdSeconds} < 600 — this run cannot certify a capacity level.`);
   const perViewer = BOT_VCPU_PER_VIEWER[config.mode];
-  const busy = top.viewers * perViewer;
+  // HLS Viewers decode nothing, so only WebRTC Viewers size the box.
+  const decoding = Math.max(...config.ramp.steps.map((s) => s.rooms * webrtcViewersIn(s.viewersPerRoom)));
+  const busy = decoding * perViewer;
   console.log(
     `Top step: ${top.viewers} Viewers + ${top.rooms} Hosts. Bot box ≈ ${busy.toFixed(1)} vCPU busy ` +
       `(${perViewer} vCPU/Viewer) → needs ≥ ${Math.ceil((100 * busy) / BOT_BOX_CPU_VOID_PCT)} vCPU to stay under ${BOT_BOX_CPU_VOID_PCT} %.`
@@ -77,6 +86,11 @@ function dryRun() {
   console.log('\nTarget MSAB env:');
   console.log('LIVESTREAM_VIDEO_ENABLED=true');
   console.log(`LARAVEL_API_URL=${stubUrl()}   (src/laravel-stub.mjs, reachable from MSAB)`);
+  if (webrtcLimit !== null) {
+    console.log('LIVESTREAM_HLS_ENABLED=true');
+    console.log(`LIVESTREAM_WEBRTC_VIEWER_LIMIT=${webrtcLimit}`);
+    console.log('HLS_R2_* and HLS_PUBLIC_BASE_URL must be set on the target.');
+  }
 }
 
 const stubUrl = () => stubUrlOf(config.target.url);
@@ -161,10 +175,22 @@ async function scaleTo(rooms, viewersPerRoom) {
   const specs = [];
   for (const [roomId, state] of roomState) {
     for (let v = state.viewers; v < viewersPerRoom; v++) {
-      const role = v < canariesPerRoom ? 'canary' : 'viewer';
+      // A canary has to be a WebRTC Viewer: there is nothing to decode on HLS.
+      const role = v < webrtcViewersIn(canariesPerRoom) ? 'canary' : 'viewer';
       specs.push(botSpec(roomId, role, { videoProducerIds: state.producerId ? [state.producerId] : [] }));
     }
     state.viewers = Math.max(state.viewers, viewersPerRoom);
+  }
+  if (webrtcLimit !== null) {
+    // One join at a time, so MSAB sees each Room's first N in the planned order.
+    for (const spec of specs) {
+      await workerCall(
+        workers[spec.id % workers.length],
+        { cmd: 'add', bots: [spec], staggerMs: config.fleet?.staggerMs ?? 150, awaitStart: true },
+        'added'
+      );
+    }
+    return;
   }
   const perWorker = workers.map(() => []);
   specs.forEach((s, i) => perWorker[i % workers.length].push(s));
@@ -219,13 +245,16 @@ function fleetFigures(a, b, viewersExpected) {
   joins.sort((x, y) => x - y);
 
   const viewers = c('botsConnected') - c('hostsPublishing');
-  const bytesPerViewerPerSec = viewers > 0 ? rx('transportBytesReceived') / dt / viewers : null;
+  // The divisor of every per-Viewer WebRTC figure: HLS Viewers receive nothing from MSAB's SFU.
+  const rtcViewers = webrtcLimit === null ? viewers : c('webrtcViewers');
+  const bytesPerViewerPerSec = rtcViewers > 0 ? rx('transportBytesReceived') / dt / rtcViewers : null;
   const canaries = c('canaries');
   const botVcpu = (sum(b.replies, (r) => r.cpuMicros) - sum(a.replies, (r) => r.cpuMicros)) / 1e6 / dt;
   return {
     windowSeconds: dt,
     viewersExpected,
     viewersConnected: viewers,
+    ...(webrtcLimit === null ? {} : { webrtcViewers: rtcViewers }),
     hostsPublishing: c('hostsPublishing'),
     videoConsumersActive: c('videoConsumersActive'),
     audioConsumersActive: c('audioConsumersActive'),
@@ -236,12 +265,12 @@ function fleetFigures(a, b, viewersExpected) {
     audioLossPct: lossPct(rx('audioPacketsLost'), rx('audioPacketsReceived')),
     rxKbpsPerViewer: bytesPerViewerPerSec === null ? null : (bytesPerViewerPerSec * 8) / 1000,
     gbPerViewerHour: bytesPerViewerPerSec === null ? null : (bytesPerViewerPerSec * 3600) / 1e9,
-    decodedFpsPerViewer: viewers > 0 ? rx('videoFramesDecoded') / dt / viewers : null,
+    decodedFpsPerViewer: rtcViewers > 0 ? rx('videoFramesDecoded') / dt / rtcViewers : null,
     canaryDecodedFps:
       canaries > 0 ? (c('canaryFramesDecoded') - sum(a.replies, (r) => r.counters.canaryFramesDecoded)) / dt / canaries : null,
     canaryFramesBySize: framesBySizeDelta(a, b),
     botVcpu,
-    botVcpuPerViewer: viewers > 0 ? botVcpu / viewers : null,
+    botVcpuPerViewer: rtcViewers > 0 ? botVcpu / rtcViewers : null,
     botBoxCpuPct: botBoxCpuPct(a.botBox, b.botBox),
     botBoxTime: timeUpsetFigures(
       [b.ownTime, ...b.replies.map((r) => ({ receivedAt: r.receivedAt, upsets: r.timeUpsets }))],
@@ -250,6 +279,79 @@ function fleetFigures(a, b, viewersExpected) {
     ),
     hostLayers: b.replies.flatMap((r) => r.hosts),
   };
+}
+
+// Stalls and failed fetches count from the previous step's end (`since`), so the
+// warm-up is judged too; rates and delay are over the hold (a → b).
+function hlsFigures(since, a, b) {
+  const total = (snap, key) => (snap ? sum(snap.replies, (r) => r.counters[key]) : 0);
+  const over = (from, key) => total(b, key) - total(from, key);
+  const dt = (b.at - a.at) / 1000;
+
+  const expected = { webrtc: 0, hls: 0 };
+  for (const { viewers } of roomState.values()) {
+    expected.webrtc += webrtcViewersIn(viewers);
+    expected.hls += viewers - webrtcViewersIn(viewers);
+  }
+  const acked = { webrtc: total(b, 'webrtcViewers'), hls: total(b, 'hlsViewers') };
+
+  const firstSegment = b.replies.flatMap((r) => r.counters.hlsFirstSegmentMs).sort((x, y) => x - y);
+  const delays = b.replies.flatMap((r) => r.hls.liveDelaysMs);
+  const delaySamples = over(a, 'hlsLiveDelaySamples');
+  const stalls = over(since, 'hlsStalls');
+  const stalledNow = sum(b.replies, (r) => r.hls.stalledNow);
+  const withoutSegment = acked.hls - firstSegment.length;
+
+  const failures = [];
+  if (acked.webrtc !== expected.webrtc || acked.hls !== expected.hls) {
+    failures.push(`split expected ${expected.webrtc} webrtc + ${expected.hls} hls, acked ${acked.webrtc} + ${acked.hls}`);
+  }
+  if (withoutSegment > 0) failures.push(`${withoutSegment} HLS Viewer(s) got no segment`);
+  if (stalls > 0 || stalledNow > 0) {
+    failures.push(`segment stall > ${HLS_STALL_MS / 1000} s (${stalls} new, ${stalledNow} Viewer(s) stalled at the end)`);
+  }
+
+  return {
+    expected,
+    acked,
+    viewersWithSegment: firstSegment.length,
+    firstSegmentMs: { p50: percentile(firstSegment, 50), max: firstSegment.at(-1) ?? null },
+    segments: over(a, 'hlsSegments'),
+    bytes: over(a, 'hlsBytes'),
+    kbpsPerViewer: acked.hls > 0 ? (over(a, 'hlsBytes') * 8) / 1000 / dt / acked.hls : null,
+    failedFetches: over(since, 'hlsFailedFetches'),
+    stalls,
+    stalledNow,
+    liveDelayMs: {
+      mean: delaySamples > 0 ? over(a, 'hlsLiveDelaySumMs') / delaySamples : null,
+      max: delays.length ? Math.max(...delays) : null,
+    },
+    failures,
+  };
+}
+
+function hlsLine(h) {
+  return (
+    `  HLS tier: webrtc ${h.acked.webrtc}/${h.expected.webrtc}, hls ${h.acked.hls}/${h.expected.hls} (acked/expected) · ` +
+    `with a segment ${h.viewersWithSegment} · first segment p50 ${fmt(h.firstSegmentMs.p50, 0)} / max ${fmt(h.firstSegmentMs.max, 0)} ms · ` +
+    `${h.segments} segments, ${fmt(h.kbpsPerViewer, 0)} kbps/Viewer · failed fetches ${h.failedFetches} · stalls ${h.stalls} · ` +
+    `live delay mean ${fmt(h.liveDelayMs.mean, 0)} / max ${fmt(h.liveDelayMs.max, 0)} ms · ${h.failures.length ? 'FAILED' : 'OK'}`
+  );
+}
+
+// A failed check is a gate like any other: VOID stays VOID and names it too.
+function applyHlsFailures(evaluation, failures) {
+  if (!failures.length) return;
+  const text = `HLS: ${failures.join('; ')}`;
+  evaluation.firstFailingGate = evaluation.firstFailingGate ? `${evaluation.firstFailingGate}; ${text}` : text;
+  if (evaluation.verdict !== 'VOID') evaluation.verdict = 'FAIL';
+}
+
+// The HLS checks do not depend on bandwidth estimation, so a clock step or freeze
+// alone (every local WSL run) must not end an HLS ramp before its HLS step.
+function onlyTimeVoid(evaluation) {
+  const timeUpsets = evaluation.voidGates.filter((g) => g.status === 'fail' && ['VOID-clockstep', 'VOID-freeze'].includes(g.id));
+  return timeUpsets.length === evaluation.voidReasons.length;
 }
 
 async function main() {
@@ -261,6 +363,7 @@ async function main() {
   const baseline = prom ? await readHostFigures(prom, { region, windowSeconds: 60 }).catch((e) => ({ error: e.message })) : null;
   await recorder.recordBaseline(baseline);
   const steps = [];
+  let previousEnd = null;
 
   for (const [i, step] of config.ramp.steps.entries()) {
     const { rooms, viewersPerRoom } = step;
@@ -283,6 +386,9 @@ async function main() {
       fleet: { videoLossPct: fleet.videoLossPct, joinP95Ms: fleet.joinMs.p95, botBoxCpuPct: fleet.botBoxCpuPct, botBoxTime: fleet.botBoxTime },
       selfChecks,
     });
+    const hls = webrtcLimit === null ? null : hlsFigures(previousEnd, a, b);
+    previousEnd = b;
+    if (hls) applyHlsFailures(evaluation, hls.failures);
     const record = {
       stepIndex: i,
       mode: config.mode,
@@ -294,6 +400,7 @@ async function main() {
       fleet,
       selfChecks,
       evaluation,
+      ...(hls ? { hls } : {}),
     };
     await recorder.recordStep(record, baseline);
     steps.push(record);
@@ -302,13 +409,15 @@ async function main() {
         `${fmt(fleet.rxKbpsPerViewer, 0)} kbps/Viewer · canary ${fmt(fleet.canaryDecodedFps, 1)} fps · ` +
         `join p95 ${fmt(fleet.joinMs.p95, 0)} ms · bot box ${fmt(fleet.botBoxCpuPct, 1)} %, clock steps ${fleet.botBoxTime.clockSteps} / freezes ${fleet.botBoxTime.freezes} · errors ${fleet.errors}`
     );
+    if (hls) console.log(hlsLine(hls));
     console.log(`  verdict: ${evaluation.verdict}${evaluation.firstFailingGate ? ` (${evaluation.verdict === 'VOID' ? 'also tripped' : 'first failing gate'}: ${evaluation.firstFailingGate})` : ''}${evaluation.voidReasons.length ? ` — ${evaluation.voidReasons.join('; ')}` : ''}`);
 
     if (evaluation.verdict === 'FAIL' && (config.ramp.stopOnFail ?? true)) {
       console.log('  first gate failure — ceiling found, stopping ramp.');
       break;
     }
-    if (evaluation.verdict === 'VOID') {
+    const hlsGoesOn = hls && onlyTimeVoid(evaluation) && !(hls.failures.length && (config.ramp.stopOnFail ?? true));
+    if (evaluation.verdict === 'VOID' && !hlsGoesOn) {
       console.log('  ⚠️ VOID step — this run certifies nothing above here; fix the environment or the bot box.');
       break;
     }

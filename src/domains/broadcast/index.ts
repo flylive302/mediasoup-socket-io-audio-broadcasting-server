@@ -19,6 +19,7 @@ import {
 } from "./broadcast-publish-controller.js";
 
 export { BroadcastPublishController } from "./broadcast-publish-controller.js";
+export { MixerPortRegistry } from "./mixer-port-registry.js";
 export type { ModeTransition } from "./broadcast-publish-controller.js";
 
 /** ms to let FFmpeg bind the SDP ports before consumers resume (port-bind grace). */
@@ -26,11 +27,10 @@ const STARTUP_GRACE_MS = 500;
 
 export function createBroadcastController(
   roomManager: RoomManager,
+  // Instance-scoped: one pool for everything on this process that sends RTP to a
+  // local FFmpeg, so two Rooms never race for the same local UDP port.
+  mixerPortRegistry: MixerPortRegistry = new MixerPortRegistry(),
 ): BroadcastPublishController {
-  // Instance-scoped: one pool shared by every Room's mixer on this process,
-  // so two concurrent broadcast Rooms never race for the same local UDP port.
-  // `createBroadcastController` runs once at startup.
-  const mixerPortRegistry = new MixerPortRegistry();
 
   if (!config.BROADCAST_HLS_ENABLED) {
     return new BroadcastPublishController({

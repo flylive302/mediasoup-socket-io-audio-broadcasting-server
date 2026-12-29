@@ -1071,7 +1071,7 @@ describe("EventRouter", () => {
         eval: vi.fn().mockResolvedValue(accepted ? 1 : 0),
       };
       const stateRepo = createStatefulRepo(state);
-      const roomManager = { evictShrunkSeats: vi.fn().mockResolvedValue(undefined) };
+      const roomManager = { evictShrunkSeats: vi.fn().mockResolvedValue(undefined), onRoomPrivateChanged: vi.fn() };
       const localRouter = new EventRouter(
         io, repo, clientManager, logger, redis as any, stateRepo as any, undefined, roomManager as any,
       );
@@ -1170,6 +1170,17 @@ describe("EventRouter", () => {
       await send(payload({ max_seats: 20 }));
 
       expect(stateRepo.current()).toEqual(stored({ isPrivate: true }));
+    });
+
+    it.each([
+      ["private", true],
+      ["public", false],
+    ])("type %s is handed to the Room manager, so an open HLS stream follows the lock", async (type, isPrivate) => {
+      const { roomManager, send } = setup(stored());
+
+      await send(payload({ type }));
+
+      expect(roomManager.onRoomPrivateChanged).toHaveBeenCalledWith("99", isPrivate);
     });
 
     it("a failed lock write is logged and never fails routing", async () => {
