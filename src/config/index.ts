@@ -242,7 +242,8 @@ const configSchema = z.object({
   // Delayed HLS stream for the Viewers of a public Livestream Room beyond the limit below.
   // Uses the HLS_R2_* / HLS_PUBLIC_BASE_URL / HLS_FFMPEG_PATH / HLS_WORK_DIR of the audio tier.
   LIVESTREAM_HLS_ENABLED: booleanEnvSchema,
-  // Viewers of one Room on WebRTC, the Host not counted (ADR 0072).
+  // Viewers of one public Room on WebRTC (ADR 0072). The next one gets HLS, or "room_full"
+  // while LIVESTREAM_HLS_ENABLED is off.
   LIVESTREAM_WEBRTC_VIEWER_LIMIT: z.preprocess(
     (v) => (v === "" || v === undefined ? undefined : v),
     z.coerce.number().int().positive().default(300),

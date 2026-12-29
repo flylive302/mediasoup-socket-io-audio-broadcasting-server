@@ -29,9 +29,9 @@ import {
 import { admitViewer } from "@src/domains/livestream-video/hls/admit-viewer.js";
 import { announceLivestreamEntry } from "@src/domains/livestream-video/livestream-entry.js";
 import {
-  assertPrivateRoomHasPlace,
+  assertRoomHasPlace,
   RoomFullError,
-} from "@src/domains/livestream-video/livestream-private-cap.gate.js";
+} from "@src/domains/livestream-video/livestream-room-cap.gate.js";
 import {
   resolveJoinerRoomRole,
   roomRoleFor,
@@ -315,7 +315,13 @@ async function processJoin(
   assertNotAbandoned(op);
   const userId = socket.data.user.id;
   // Before the prior Room is left: a refused user stays where they are.
-  if (isLivestream && isPrivate) assertPrivateRoomHasPlace(roomId, userId, context);
+  // A public Room with the HLS tier on refuses nobody: admitViewer places the Viewer.
+  if (isLivestream && (isPrivate || !context.livestreamHls.enabled)) {
+    const cap = isPrivate
+      ? config.LIVESTREAM_PRIVATE_VIEWER_CAP
+      : config.LIVESTREAM_WEBRTC_VIEWER_LIMIT;
+    assertRoomHasPlace(roomId, userId, cap, context);
+  }
   const priorRoomId = clientManager.getClient(socket.id)?.roomId;
   if (priorRoomId && priorRoomId !== roomId) {
     logger.info(
@@ -871,7 +877,7 @@ async function joinRoom(
     if (err instanceof RoomFullError) {
       logger.info(
         { roomId: payload.roomId, userId, cap: err.cap },
-        "room:join rejected — private Livestream Room is full",
+        "room:join rejected — Livestream Room is full",
       );
       return { success: false, error: Errors.ROOM_FULL, cap: err.cap } as HandlerResult;
     }
