@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@src/domains/gift/balanceSync.js", () => ({
   ensureWarm: vi.fn().mockResolvedValue(undefined),
@@ -39,6 +39,8 @@ vi.mock("@src/config/index.js", () => ({
     LIVESTREAM_QUALITY_CEILING_WIFI: "high",
     LIVESTREAM_QUALITY_CEILING_CELLULAR: "low",
     LIVESTREAM_PRIVATE_VIEWER_CAP: 3,
+    // Above every size used here; the tests of the limit itself lower it.
+    LIVESTREAM_WEBRTC_VIEWER_LIMIT: 5000,
   },
 }));
 
@@ -165,7 +167,20 @@ function world(
     redis: {},
     cascadeRelay: null,
   };
-  return { context, fetchSockets };
+  return { context, fetchSockets, cluster };
+}
+
+async function ackOf(socket: unknown, context: unknown) {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const handler = joinRoomHandler(socket as any, context as any);
+  const ack = await new Promise<Record<string, unknown>>((resolve) => {
+    void handler({ roomId: ROOM, seatCount: 1 }, (r) =>
+      resolve(r as Record<string, unknown>),
+    );
+  });
+  // The role lookup runs on a deferred promise; let it settle before asserting it never ran.
+  await new Promise((r) => setTimeout(r, 0));
+  return ack;
 }
 
 async function join(
@@ -199,15 +214,7 @@ async function join(
     data: { user: opts.joiner ?? user(VIEWER_ID) },
     join: vi.fn(),
   };
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const handler = joinRoomHandler(socket as any, w.context as any);
-  const ack = await new Promise<Record<string, unknown>>((resolve) => {
-    void handler({ roomId: ROOM, seatCount: 1 }, (r) =>
-      resolve(r as Record<string, unknown>),
-    );
-  });
-  // The role lookup runs on a deferred promise; let it settle before asserting it never ran.
-  await new Promise((r) => setTimeout(r, 0));
+  const ack = await ackOf(socket, w.context);
   return { ack, socket, ...w };
 }
 
@@ -587,7 +594,7 @@ describe("room:join in a private Livestream Room — the Viewer cap (3)", () => 
     ["a Livestream Room with no state", "livestream" as const, undefined],
     ["a private Audio Room", "audio" as const, stateOf(true)],
     ["a private Room without a kind", undefined, stateOf(true)],
-  ])("%s has no cap", async (_name, kind, state) => {
+  ])("the private cap does not reach %s", async (_name, kind, state) => {
     const { ack } = await join(kind, FULL + 50, state ? { state } : {});
 
     expect(ack.success).toBe(true);
@@ -619,5 +626,132 @@ describe("room:join in a private Livestream Room — the Viewer cap (3)", () => 
     const { context } = await join("livestream", 1, { state: stateOf(true) });
 
     expect(context.roomManager.state.get).toHaveBeenCalledTimes(1);
+  });
+});
+
+/** One Room that keeps its sockets from join to join, as Socket.IO and the box do. */
+function liveRoom() {
+  const { context, cluster } = world("livestream", 0);
+  const inRoom = context.io.sockets.adapter.rooms.get(ROOM)!;
+  const userOf = new Map<string, number>();
+  context.roomManager.getOrCreateRoom.mockImplementation(() => {
+    context.roomManager.getRoom.mockReturnValue(cluster);
+    return Promise.resolve(cluster);
+  });
+  context.clientManager.getSocketIdsByUserInRoom.mockImplementation((userId: number) =>
+    [...inRoom].filter((id) => userOf.get(id) === userId),
+  );
+  const redis = fakeRedis(() => Promise.resolve(1));
+  (context as { redis: unknown }).redis = redis;
+
+  return {
+    context,
+    redis,
+    async enter(userId: number, socketId = `socket-${userId}`) {
+      const socket = {
+        id: socketId,
+        data: { user: user(userId, { entry_animation_id: 11 }) },
+        join: vi.fn(() => {
+          inRoom.add(socketId);
+          userOf.set(socketId, userId);
+        }),
+      };
+      const ack = await ackOf(socket, context);
+      return { ack, socket };
+    },
+    leave: (userId: number) => inRoom.delete(`socket-${userId}`),
+  };
+}
+
+describe("room:join in a public Livestream Room — the Viewer limit (2)", () => {
+  const LIMIT = 2;
+  const REFUSED = { success: false, error: "room_full", cap: LIMIT };
+  const mutable = config as unknown as Record<string, number>;
+  const original = mutable.LIVESTREAM_WEBRTC_VIEWER_LIMIT!;
+  const [FIRST, SECOND, THIRD] = [101, 102, 103] as const;
+
+  beforeEach(() => {
+    mutable.LIVESTREAM_WEBRTC_VIEWER_LIMIT = LIMIT;
+    emitToRoomMock.mockClear();
+  });
+  afterEach(() => {
+    mutable.LIVESTREAM_WEBRTC_VIEWER_LIMIT = original;
+  });
+
+  async function fullRoom() {
+    const room = liveRoom();
+    for (const userId of [HOST_ID, FIRST, SECOND]) {
+      expect((await room.enter(userId)).ack.success).toBe(true);
+    }
+    await settle();
+    return room;
+  }
+
+  it("the third Viewer is refused, and nothing is written for that socket", async () => {
+    const room = await fullRoom();
+    vi.clearAllMocks();
+
+    const { ack, socket } = await room.enter(THIRD);
+    await settle();
+
+    expect(ack).toEqual(REFUSED);
+    expect(socket.join).not.toHaveBeenCalled();
+    const { roomManager, clientManager, seatRepository, ...rest } = room.context;
+    expect(roomManager.getOrCreateRoom).not.toHaveBeenCalled();
+    expect(roomManager.state.save).not.toHaveBeenCalled();
+    expect(roomManager.state.adjustParticipantCount).not.toHaveBeenCalled();
+    expect(clientManager.setClientRoom).not.toHaveBeenCalled();
+    expect(seatRepository.reclaimSeat).not.toHaveBeenCalled();
+    expect(rest.autoCloseService.recordActivity).not.toHaveBeenCalled();
+    expect(rest.userRoomRepository.setUserRoom).not.toHaveBeenCalled();
+    expect(rest.statusCoalescer.submit).not.toHaveBeenCalled();
+    expect(room.redis.eval).not.toHaveBeenCalled();
+    expect(emitToRoomMock).not.toHaveBeenCalled();
+  });
+
+  it("the Host who comes last still gets in, and so does a Host who reloads", async () => {
+    const room = liveRoom();
+    for (const userId of [FIRST, SECOND, THIRD]) await room.enter(userId);
+
+    expect((await room.enter(HOST_ID)).ack.success).toBe(true);
+    room.leave(HOST_ID);
+    expect((await room.enter(HOST_ID, "host-reloaded")).ack.success).toBe(true);
+  });
+
+  it("a second socket of a Viewer who is in the Room gets in", async () => {
+    const room = await fullRoom();
+
+    expect((await room.enter(FIRST, "second-tab")).ack.success).toBe(true);
+    expect((await room.enter(THIRD)).ack).toEqual(REFUSED);
+  });
+
+  it("a place that frees goes to the next joiner, and only one", async () => {
+    const room = await fullRoom();
+    expect((await room.enter(THIRD)).ack).toEqual(REFUSED);
+
+    room.leave(FIRST);
+
+    expect((await room.enter(THIRD)).ack.success).toBe(true);
+    expect((await room.enter(FIRST)).ack).toEqual(REFUSED);
+  });
+
+  it("a stored state that says public, or says nothing, gets this limit", async () => {
+    const state = { id: ROOM, seatCount: 1, seatCountSource: "laravel" };
+
+    for (const stored of [state, { ...state, isPrivate: false }]) {
+      expect((await join("livestream", LIMIT + 1, { state: stored })).ack).toEqual(REFUSED);
+      expect((await join("livestream", LIMIT, { state: stored })).ack.success).toBe(true);
+    }
+  });
+
+  it("a private Room keeps its own cap (3)", async () => {
+    const state = { id: ROOM, seatCount: 1, seatCountSource: "laravel", isPrivate: true };
+
+    expect((await join("livestream", 3, { state })).ack.success).toBe(true);
+    expect((await join("livestream", 4, { state })).ack).toEqual({ ...REFUSED, cap: 3 });
+  });
+
+  it.each(["audio" as const, undefined])("a Room of kind %s is never refused", async (kind) => {
+    expect((await join(kind, 50)).ack.success).toBe(true);
   });
 });
