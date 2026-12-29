@@ -11,7 +11,8 @@ import { hostInputsOf } from "./host-inputs.js";
 import { LivestreamHlsController } from "./livestream-hls-controller.js";
 import { LivestreamPackager } from "./livestream-packager.js";
 import { openPackagerLegs } from "./packager-legs.js";
-import { ROOM_PRIVATE_CHANGED, roomPrivateChangedSchema } from "./playback.js";
+import { ROOM_PRIVATE_CHANGED } from "./playback.js";
+import { lockChangeSchema, storedPrivateReader } from "./stored-lock.js";
 
 export { LivestreamHlsController } from "./livestream-hls-controller.js";
 export type { LivestreamPlayback } from "./playback.js";
@@ -48,11 +49,15 @@ export function createLivestreamHls(
         roomManager.livestreamHostOf(roomId),
         roomManager.livestreamHostAway.statusOf(roomId),
       ),
-    async isStoredPrivate(roomId) {
+    isStoredPrivate: storedPrivateReader(async (roomId) => {
       const state = await roomManager.state.get(roomId);
-      if (!state) throw new Error("The Room has no stored state");
-      return state.isPrivate === true;
-    },
+      return (
+        state && {
+          isPrivate: state.isPrivate === true,
+          versionMs: state.privateVersionMs ?? null,
+        }
+      );
+    }),
     createPackager(roomId, inputs, events) {
       if (!store) throw new Error("Livestream HLS is off");
       // New for every run: the CDN keeps segments, so a reused name would replay the old picture.
@@ -87,11 +92,11 @@ export function createLivestreamHls(
 export function listenForPrivateChanges(io: Server, roomManager: RoomManager): void {
   io.on(ROOM_PRIVATE_CHANGED, (payload: unknown) => {
     // GATE
-    const change = roomPrivateChangedSchema.safeParse(payload);
+    const change = lockChangeSchema.safeParse(payload);
     if (!change.success) {
       logger.warn({ issues: change.error.issues }, "Bad lock message from another box — dropped");
       return;
     }
-    roomManager.onRoomPrivateChanged(change.data.roomId, change.data.isPrivate);
+    roomManager.onRoomPrivateChanged(change.data);
   });
 }

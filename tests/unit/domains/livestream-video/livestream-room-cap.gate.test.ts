@@ -1,7 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
 
+const PRIVATE_CAP = 3;
+const LIMIT = 9;
+vi.mock("@src/config/index.js", () => ({
+  config: { LIVESTREAM_PRIVATE_VIEWER_CAP: 3, LIVESTREAM_WEBRTC_VIEWER_LIMIT: 9 },
+}));
+
 import {
   assertRoomHasPlace,
+  roomCapOf,
   RoomFullError,
 } from "@src/domains/livestream-video/livestream-room-cap.gate.js";
 
@@ -69,5 +76,25 @@ describe("the Viewer cap of a Livestream Room", () => {
 
     expect(context.roomManager.livestreamHostOf).not.toHaveBeenCalled();
     expect(context.clientManager.getSocketIdsByUserInRoom).not.toHaveBeenCalled();
+  });
+});
+
+describe("which cap a Livestream Room has", () => {
+  const tier = (enabled: boolean, heardPrivate: boolean, isEdge = false) =>
+    ({
+      livestreamHls: { enabled, isPrivate: () => heardPrivate },
+      cascadeCoordinator: isEdge ? { isEdgeRoom: () => true } : null,
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    }) as any;
+
+  it.each([
+    ["stored private, tier off", true, tier(false, false), PRIVATE_CAP],
+    ["stored private, tier on", true, tier(true, false), PRIVATE_CAP],
+    ["stored public, but this box knows it is private", false, tier(true, true), PRIVATE_CAP],
+    ["public, tier off", false, tier(false, false), LIMIT],
+    ["public, tier on, a cascade edge", false, tier(true, false, true), LIMIT],
+    ["public, tier on: the tier places everyone", false, tier(true, false), null],
+  ])("%s", (_name, isStoredPrivate, context, cap) => {
+    expect(roomCapOf(ROOM, isStoredPrivate, context)).toBe(cap);
   });
 });

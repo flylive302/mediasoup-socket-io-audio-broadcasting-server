@@ -36,10 +36,8 @@ import { RoomBlockRepository } from "@src/domains/room/room-block.repository.js"
 import type { SeatRepository } from "@src/domains/seat/seat.repository.js";
 import type { StatusCoalescer } from "@src/domains/room/status-coalescer.js";
 import type { UserRoomRepository } from "./user-room.repository.js";
-import {
-  ROOM_PRIVATE_CHANGED,
-  type RoomPrivateChanged,
-} from "@src/domains/livestream-video/hls/playback.js";
+import { ROOM_PRIVATE_CHANGED } from "@src/domains/livestream-video/hls/playback.js";
+import { LockWriter, type LockChange } from "@src/domains/livestream-video/hls/stored-lock.js";
 import { ejectRoomMember } from "@src/domains/room/ejectRoomMember.js";
 import { dropLuckyNumberPick } from "@src/domains/lucky-number/index.js";
 import {
@@ -80,6 +78,7 @@ export class EventRouter {
   private readonly activeAppSlides: ActiveAppSlidesRepository;
   /** ADR 0017: Redis mirror of the Laravel block gate. */
   private readonly roomBlockRepo: RoomBlockRepository;
+  private readonly lockWriter: LockWriter;
 
   constructor(
     private readonly io: Server,
@@ -118,6 +117,12 @@ export class EventRouter {
   ) {
     this.activeAppSlides = new ActiveAppSlidesRepository(this.redis);
     this.roomBlockRepo = new RoomBlockRepository(this.redis, this.logger);
+    this.lockWriter = new LockWriter({
+      store: ({ roomId, isPrivate, versionMs }, isRetry) =>
+        this.roomStateRepo!.setPrivate(roomId, isPrivate, versionMs, isRetry),
+      onStoredLate: (change) => this.tellLock(change),
+      logger: this.logger,
+    });
   }
 
   async route(eventIn: LaravelEvent): Promise<EventRoutingResult> {
@@ -672,7 +677,7 @@ export class EventRouter {
         // Seats first: that path writes the whole state back, and every box runs it,
         // so a lock written earlier could be undone by an old copy.
         if (seatsValid) await this.applyRoomSeatCount(roomId, maxSeats);
-        if (isPrivate !== null) await this.applyRoomPrivate(roomId, isPrivate);
+        if (isPrivate !== null) await this.applyRoomPrivate({ roomId, isPrivate, versionMs });
       })
       .catch((err) => {
         // The two writes swallow their own failures, so this is the ordering guard, or a
@@ -719,21 +724,16 @@ export class EventRouter {
       });
   }
 
-  private async applyRoomPrivate(roomId: string, isPrivate: boolean): Promise<void> {
-    try {
-      await this.roomStateRepo!.setPrivate(roomId, isPrivate);
-    } catch (err) {
-      reactError(err, { roomId }, "Failed to sync the Room's private flag from room.updated", {
-        logger: this.logger,
-      });
-      // Fail towards private: a lock is still told, an unlock that is not stored is not.
-      if (!isPrivate) return;
-    }
-    // Only after the write: a box reads the stored flag again before it starts a stream.
-    this.roomManager?.onRoomPrivateChanged(roomId, isPrivate);
-    // Reaches the other boxes, not this one.
-    const change: RoomPrivateChanged = { roomId, isPrivate };
-    this.io.serverSideEmit(ROOM_PRIVATE_CHANGED, change);
+  private async applyRoomPrivate(change: LockChange): Promise<void> {
+    const result = await this.lockWriter.write(change);
+    // Fail towards private: a lock is told all the same, an unlock only once it is stored.
+    if (result === "stored" || (result === "failed" && change.isPrivate)) this.tellLock(change);
+  }
+
+  private tellLock(change: LockChange): void {
+    this.roomManager?.onRoomPrivateChanged(change);
+    // Reaches the other boxes, not this one. Only their HLS tier acts on it.
+    if (config.LIVESTREAM_HLS_ENABLED) this.io.serverSideEmit(ROOM_PRIVATE_CHANGED, change);
   }
 
   /**

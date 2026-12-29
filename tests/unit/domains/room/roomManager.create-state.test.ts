@@ -35,6 +35,7 @@ vi.mock("@src/domains/media/roomMediaCluster.js", () => ({
     initialize = vi.fn().mockResolvedValue(undefined);
     close = vi.fn().mockResolvedValue(undefined);
     setActiveSpeakerDetector = vi.fn();
+    setOnProducerClosed = vi.fn();
   },
 }));
 
@@ -194,6 +195,79 @@ describe("RoomManager stores whether a new Room is private", () => {
 
     await expect(rm.getOrCreateRoom("room-1")).resolves.toBeDefined();
     expect(rm.getRoom("room-1")).toBeDefined();
+  });
+
+  describe("a Livestream Room: a lock handled during the lookup is newer than its answer", () => {
+    const livestream = (is_private: boolean | null, takesMs = 0) =>
+      vi.fn(
+        () =>
+          new Promise((resolve) =>
+            setTimeout(
+              () => resolve({ owner_id: 42, max_seats: null, kind: "livestream", is_private }),
+              takesMs,
+            ),
+          ),
+      );
+    function createLivestream(getRoomData: ReturnType<typeof vi.fn>, stored: object | null) {
+      const rm = makeRoomManager(getRoomData);
+      const order: string[] = [];
+      const stateRepo = {
+        get: vi.fn().mockResolvedValue(stored),
+        save: vi.fn(async () => void order.push("save")),
+        setPrivate: vi.fn(),
+        setPrivateFromLookup: vi.fn(async (_roomId: string, _isPrivate: boolean, _ageMs: number) =>
+          void order.push("lookup"),
+        ),
+      };
+      (rm as any).stateRepo = stateRepo;
+      return { rm, stateRepo, order };
+    }
+
+    beforeEach(() => vi.useFakeTimers());
+    afterEach(() => vi.useRealTimers());
+
+    it.each([
+      ["a new Room", null, ["save", "lookup"]],
+      ["an existing Room", existing, ["lookup"]],
+    ])("%s: the answer is stored with its age, as the last write", async (_name, stored, expected) => {
+      const { rm, stateRepo, order } = createLivestream(livestream(false, 1_500), stored);
+      const created = rm.getOrCreateRoom("room-1");
+      await vi.advanceTimersByTimeAsync(1_500);
+      await created;
+      rm.stopLivestreamRooms();
+
+      expect(order).toEqual(expected);
+      expect(stateRepo.setPrivateFromLookup).toHaveBeenCalledExactlyOnceWith(
+        "room-1",
+        false,
+        expect.any(Number),
+      );
+      expect(stateRepo.setPrivateFromLookup.mock.calls[0]![2]).toBeGreaterThanOrEqual(1_500);
+      expect(stateRepo.setPrivate).not.toHaveBeenCalled();
+    });
+
+    it("an old backend that does not say: the stored value is left alone", async () => {
+      const { rm, stateRepo } = createLivestream(livestream(null), existing);
+      const created = rm.getOrCreateRoom("room-1");
+      await vi.advanceTimersByTimeAsync(0);
+      await created;
+      rm.stopLivestreamRooms();
+
+      expect(stateRepo.setPrivateFromLookup).not.toHaveBeenCalled();
+    });
+
+    it("a failed write is tried again, and never costs or delays the Room", async () => {
+      const { rm, stateRepo } = createLivestream(livestream(false), null);
+      stateRepo.setPrivateFromLookup.mockRejectedValue(new Error("redis down"));
+      const created = rm.getOrCreateRoom("room-1");
+      await vi.advanceTimersByTimeAsync(0);
+      await created;
+      expect(rm.getRoom("room-1")).toBeDefined();
+      rm.stopLivestreamRooms();
+
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(stateRepo.setPrivateFromLookup).toHaveBeenCalledTimes(3);
+    });
   });
 
   it("flag off: asks Laravel nothing and leaves the stored value alone", async () => {

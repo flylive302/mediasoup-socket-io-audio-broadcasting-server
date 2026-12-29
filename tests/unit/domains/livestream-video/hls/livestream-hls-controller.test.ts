@@ -5,6 +5,10 @@ import {
   type HostInputs,
   type LivestreamHlsDeps,
 } from "@src/domains/livestream-video/hls/livestream-hls-controller.js";
+import {
+  storedPrivateReader,
+  type StoredLock,
+} from "@src/domains/livestream-video/hls/stored-lock.js";
 
 const ROOM = "7";
 const LIVE: HostInputs = { videoProducerId: "v1", audioProducerId: "a1" };
@@ -73,16 +77,19 @@ beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
 
 describe("the packager follows the HLS audience", () => {
-  it("off: no packager, no timer, everyone on WebRTC, whatever is called", async () => {
-    const { hls, createPackager, log } = setup({ enabled: false });
+  it("off: no packager, no timer, no read, everyone on WebRTC, whatever is called", async () => {
+    const isStoredPrivate = vi.fn(async () => true);
+    const { hls, createPackager, log } = setup({ enabled: false, isStoredPrivate });
 
     hls.addViewer(ROOM, "s1");
     hls.onHostChanged(ROOM);
     hls.onPrivateChanged(ROOM, true);
+    expect(vi.getTimerCount()).toBe(0);
     hls.removeViewer(ROOM, "s1");
     await vi.advanceTimersByTimeAsync(120_000);
 
     expect(createPackager).not.toHaveBeenCalled();
+    expect(isStoredPrivate).toHaveBeenCalledTimes(0);
     expect(vi.getTimerCount()).toBe(0);
     expect(log).toEqual([]);
     expect(hls.playbackOf(ROOM, "s1")).toEqual({ tier: "webrtc", hlsUrl: null });
@@ -225,7 +232,7 @@ describe("the stored flag is read before every start: a lock message can be lost
     hls.addViewer(ROOM, "s1");
     await vi.advanceTimersByTimeAsync(CHECKS_MS);
 
-    expect(isStoredPrivate).toHaveBeenCalledWith(ROOM);
+    expect(isStoredPrivate).toHaveBeenCalledWith(ROOM, null);
     expect(createPackager).not.toHaveBeenCalled();
     expect(hls.isPrivate(ROOM)).toBe(true);
   });
@@ -323,6 +330,152 @@ describe("the stored flag is read before every start: a lock message can be lost
     answer(true);
     await hls.whenIdle();
 
+    expect(hls.isPrivate(ROOM)).toBe(false);
+  });
+});
+
+describe("the stored flag is compared on a timer: a lock message can be lost", () => {
+  /** The default of LIVESTREAM_HLS_LOCK_RECHECK_MS. */
+  const PERIOD_MS = 30_000;
+
+  function storage(initial: StoredLock) {
+    const store: { lock: StoredLock; down: boolean } = { lock: initial, down: false };
+    const read = vi.fn(async () => {
+      if (store.down) throw new Error("redis down");
+      return store.lock;
+    });
+    return { store, read, isStoredPrivate: storedPrivateReader(read) };
+  }
+  const flag = (isPrivate: boolean, versionMs: number | null): StoredLock => ({ isPrivate, versionMs });
+
+  it("the lock was not heard: Viewers are told, then the packager stops, within one period", async () => {
+    const { store, isStoredPrivate } = storage(flag(false, null));
+    const { hls, log } = await liveRoom({ isStoredPrivate });
+
+    store.lock = flag(true, 100);
+    await vi.advanceTimersByTimeAsync(PERIOD_MS);
+
+    expect(log).toEqual(["tell s1 null", "stop 1"]);
+    expect(hls.isPrivate(ROOM)).toBe(true);
+
+    store.lock = flag(false, 200);
+    await vi.advanceTimersByTimeAsync(PERIOD_MS);
+    expect(log.slice(2)).toEqual(["start 2"]);
+  });
+
+  it("the unlock was not heard: the Room is released within one period", async () => {
+    const { store, isStoredPrivate } = storage(flag(false, null));
+    const { hls, log } = await liveRoom({ isStoredPrivate });
+    hls.onPrivateChanged(ROOM, true, 100);
+    store.lock = flag(false, 200);
+
+    await vi.advanceTimersByTimeAsync(PERIOD_MS);
+
+    expect(hls.isPrivate(ROOM)).toBe(false);
+    expect(log).toEqual(["tell s1 null", "stop 1", "start 2"]);
+  });
+
+  it("a private Room without one HLS Viewer is released too, and then nothing runs on", async () => {
+    const { read, isStoredPrivate } = storage(flag(false, 200));
+    const { hls } = setup({ isStoredPrivate });
+    hls.onPrivateChanged(ROOM, true, 100);
+
+    await vi.advanceTimersByTimeAsync(PERIOD_MS);
+
+    expect(hls.isPrivate(ROOM)).toBe(false);
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it.each([
+    ["an older time", flag(false, 50)],
+    ["no time", flag(false, null)],
+  ])("the lock was heard but not stored, the stored public has %s: stays private", async (_name, stale) => {
+    const { hls, log } = await liveRoom({ isStoredPrivate: storage(stale).isStoredPrivate });
+    hls.onPrivateChanged(ROOM, true, 100);
+
+    await vi.advanceTimersByTimeAsync(PERIOD_MS * 20);
+
+    expect(hls.isPrivate(ROOM)).toBe(true);
+    expect(log).toEqual(["tell s1 null", "stop 1"]);
+  });
+
+  it.each([
+    ["the same time", 100, 100],
+    ["no time on the lock", null, 100],
+  ])("%s proves nothing: released only two periods after the lock", async (_name, heard, stored) => {
+    const { hls } = await liveRoom({ isStoredPrivate: storage(flag(false, stored)).isStoredPrivate });
+    hls.onPrivateChanged(ROOM, true, heard);
+
+    await vi.advanceTimersByTimeAsync(PERIOD_MS * 2 - 1);
+    expect(hls.isPrivate(ROOM)).toBe(true);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(hls.isPrivate(ROOM)).toBe(false);
+  });
+
+  it("a failed read changes nothing, and starts the two periods anew", async () => {
+    const { store, isStoredPrivate } = storage(flag(false, 100));
+    const { hls, log } = await liveRoom({ isStoredPrivate });
+    store.down = true;
+    await vi.advanceTimersByTimeAsync(PERIOD_MS * 3);
+    expect(log).toEqual([]);
+
+    hls.onPrivateChanged(ROOM, true, 100);
+    await vi.advanceTimersByTimeAsync(PERIOD_MS * 3);
+    store.down = false;
+    await vi.advanceTimersByTimeAsync(PERIOD_MS * 2 - 1);
+    expect(hls.isPrivate(ROOM)).toBe(true);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(hls.isPrivate(ROOM)).toBe(false);
+  });
+
+  it.each([
+    ["a lock", true, ["tell s1 null", "stop 1"]],
+    ["an unlock", false, []],
+  ])("%s heard during the read wins over the older value it returns", async (_name, heard, expected) => {
+    const answers: Array<(isPrivate: boolean) => void> = [];
+    let isStoredPrivate = async () => false;
+    const { hls, log } = await liveRoom({ isStoredPrivate: () => isStoredPrivate() });
+    isStoredPrivate = () => new Promise((r) => answers.push(r));
+    await vi.advanceTimersByTimeAsync(PERIOD_MS);
+    expect(answers).toHaveLength(1);
+
+    hls.onPrivateChanged(ROOM, heard, 100);
+    answers[0]!(!heard);
+    await settle();
+
+    expect(hls.isPrivate(ROOM)).toBe(heard);
+    expect(log).toEqual(expected);
+  });
+
+  it("an unlock that arrives after a newer lock does not open the Room", async () => {
+    const { hls } = setup();
+    hls.onPrivateChanged(ROOM, true, 200);
+    hls.onPrivateChanged(ROOM, false, 100);
+
+    expect(hls.isPrivate(ROOM)).toBe(true);
+  });
+
+  it("reads nothing while no packager runs and the Room is not private", async () => {
+    const { read, isStoredPrivate } = storage(flag(false, null));
+    const { hls, host } = setup({ isStoredPrivate });
+    host.inputs = null;
+    hls.addViewer(ROOM, "s1");
+    await vi.advanceTimersByTimeAsync(PERIOD_MS * 3);
+
+    expect(read).toHaveBeenCalledTimes(0);
+  });
+
+  it.each([
+    ["the Room closes", (hls: LivestreamHlsController) => hls.onRoomClosed(ROOM)],
+    ["the server stops", (hls: LivestreamHlsController) => hls.stopAll()],
+  ])("%s: a Room held private leaves no timer", async (_name, end) => {
+    const { hls } = setup();
+    hls.onPrivateChanged(ROOM, true, 100);
+    expect(vi.getTimerCount()).toBe(1);
+    end(hls);
+
+    expect(vi.getTimerCount()).toBe(0);
     expect(hls.isPrivate(ROOM)).toBe(false);
   });
 });

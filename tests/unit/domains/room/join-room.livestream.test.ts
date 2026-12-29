@@ -41,6 +41,7 @@ vi.mock("@src/config/index.js", () => ({
     LIVESTREAM_PRIVATE_VIEWER_CAP: 3,
     // Above every size used here; the tests of the limit itself lower it.
     LIVESTREAM_WEBRTC_VIEWER_LIMIT: 5000,
+    LIVESTREAM_HLS_LOCK_RECHECK_MS: 30_000,
   },
 }));
 
@@ -803,12 +804,14 @@ describe("room:join in a Livestream Room — the playback tier (limit 4)", () =>
     expect(over.ack).toEqual({ success: false, error: "room_full", cap: LIMIT });
   });
 
-  it("the lock was heard but could not be stored: no HLS, so the limit is a cap", async () => {
+  it("the lock was heard but could not be stored: no HLS, and the private cap (3), not the limit", async () => {
     const controller = hls();
     controller.onPrivateChanged(ROOM, true);
-    const { ack } = await join("livestream", LIMIT + 1, { hls: controller, state: publicState });
+    const inside = await join("livestream", 3, { hls: controller, state: publicState });
+    expect(inside.ack.playback).toEqual(WEBRTC);
 
-    expect(ack).toEqual({ success: false, error: "room_full", cap: LIMIT });
+    const over = await join("livestream", 4, { hls: controller, state: publicState });
+    expect(over.ack).toEqual({ success: false, error: "room_full", cap: 3 });
   });
 
   it("a full public Room refuses nobody", async () => {

@@ -1,6 +1,7 @@
 import type { Logger } from "pino";
 import { reactError } from "@src/shared/react-error.js";
 import { WEBRTC_PLAYBACK, type LivestreamPlayback } from "./playback.js";
+import { RoomLocks, type IsStoredPrivate } from "./stored-lock.js";
 
 /** The last HLS Viewer left: keep the packager this long for the next one. */
 export const LAST_VIEWER_GRACE_MS = 30_000;
@@ -33,8 +34,7 @@ export interface LivestreamHlsDeps {
   enabled: boolean;
   /** Null = nothing to package: no picture, or the Host is away. Local reads only. */
   hostInputs(roomId: string): HostInputs | null;
-  /** Rejects when it cannot be known. */
-  isStoredPrivate(roomId: string): Promise<boolean>;
+  isStoredPrivate: IsStoredPrivate;
   createPackager(
     roomId: string,
     inputs: HostInputs,
@@ -66,20 +66,21 @@ interface RoomEntry {
   readonly checkTimer: NodeJS.Timeout;
   failures: number;
   retryAtMs: number;
-  /** How often a lock or unlock was heard. */
-  lockChanges: number;
   closed: boolean;
 }
 
 /** The HLS audience of each Livestream Room, and the one packager that serves it. */
 export class LivestreamHlsController {
   private readonly rooms = new Map<string, RoomEntry>();
-  private readonly privateRooms = new Set<string>();
+  /** A playlist is open to anyone with its URL, so a private Room must have none. */
+  private readonly locks: RoomLocks;
   /** Serialises start and stop per Room. */
   private readonly chains = new Map<string, Promise<void>>();
   private stopped = false;
 
-  constructor(private readonly deps: LivestreamHlsDeps) {}
+  constructor(private readonly deps: LivestreamHlsDeps) {
+    this.locks = new RoomLocks(deps, (roomId) => this.onHostChanged(roomId));
+  }
 
   get enabled(): boolean {
     return this.deps.enabled && !this.stopped;
@@ -117,49 +118,40 @@ export class LivestreamHlsController {
 
   /** While true, the Host's sound must keep flowing: a paused producer stalls the packager. */
   isPublishing(roomId: string): boolean {
-    const session = this.rooms.get(roomId)?.session;
-    return session !== null && session !== undefined && !session.ending;
+    return this.rooms.get(roomId)?.session?.ending === false;
   }
 
   isPrivate(roomId: string): boolean {
-    return this.privateRooms.has(roomId);
+    return this.locks.isPrivate(roomId);
   }
 
-  /** The Host went away, came back, or changed what they send. */
+  /** The Host went away, came back, or changed what they send; or the lock changed. */
   onHostChanged(roomId: string): void {
     const entry = this.rooms.get(roomId);
     if (entry) this.check(roomId, entry);
   }
 
-  /** A playlist is open to anyone with its URL, so a private Room must have none. */
-  onPrivateChanged(roomId: string, isPrivate: boolean): void {
-    if (!this.enabled) return;
-    if (isPrivate) this.privateRooms.add(roomId);
-    else this.privateRooms.delete(roomId);
-    const entry = this.rooms.get(roomId);
-    if (!entry) return;
-    entry.lockChanges++;
-    this.check(roomId, entry);
+  /** `versionMs` is the time on the Laravel event, null when it had none. */
+  onPrivateChanged(roomId: string, isPrivate: boolean, versionMs: number | null = null): void {
+    if (this.enabled) this.locks.hear(roomId, isPrivate, versionMs);
   }
 
   onRoomClosed(roomId: string): void {
-    this.privateRooms.delete(roomId);
     this.close(roomId);
+    this.locks.forget(roomId);
   }
 
   /** Before the process ends: stops every packager and takes no new Viewer. */
   stopAll(): void {
     this.stopped = true;
-    for (const roomId of [...this.rooms.keys()]) this.onRoomClosed(roomId);
+    for (const roomId of [...this.rooms.keys()]) this.close(roomId);
+    this.locks.forgetAll();
   }
 
   /** Resolves once no Room (or not this one) has a start or stop running or queued. Uncapped. */
   async whenIdle(roomId?: string): Promise<void> {
-    if (roomId !== undefined) {
-      while (this.chains.has(roomId)) await this.chains.get(roomId);
-      return;
-    }
-    while (this.chains.size > 0) await Promise.all(this.chains.values());
+    while (roomId !== undefined && this.chains.has(roomId)) await this.chains.get(roomId);
+    while (roomId === undefined && this.chains.size > 0) await Promise.all(this.chains.values());
   }
 
   private open(roomId: string): RoomEntry {
@@ -174,7 +166,6 @@ export class LivestreamHlsController {
       }, CHECK_INTERVAL_MS),
       failures: 0,
       retryAtMs: 0,
-      lockChanges: 0,
       closed: false,
     };
     entry.checkTimer.unref();
@@ -205,7 +196,7 @@ export class LivestreamHlsController {
   }
 
   private neededInputs(roomId: string, entry: RoomEntry): HostInputs | null {
-    if (entry.closed || this.privateRooms.has(roomId)) return null;
+    if (entry.closed || this.isPrivate(roomId)) return null;
     // Within the grace a running packager stays, but none is started for nobody.
     if (entry.viewers.size === 0 && !entry.session) return null;
     if (!entry.session && Date.now() < entry.retryAtMs) return null;
@@ -215,6 +206,7 @@ export class LivestreamHlsController {
   /** The Viewers first: cached segments would play on after the stop. */
   private endSession(roomId: string, entry: RoomEntry): void {
     if (entry.session) entry.session.ending = true;
+    this.locks.setStreaming(roomId, false);
     this.announce(roomId, entry, null);
   }
 
@@ -237,38 +229,19 @@ export class LivestreamHlsController {
       this.deps.logger.info({ roomId }, "Livestream packager stopped");
     }
     if (entry.session || !this.neededInputs(roomId, entry)) return;
-    if (!(await this.syncStoredLock(roomId, entry))) return;
+    const stored = await this.locks.sync(roomId);
+    // Fail closed: a public playlist of a locked Room is worse than a late one.
+    if (stored === "failed") entry.retryAtMs = Date.now() + RETRY_BASE_MS;
+    if (stored !== "public") return;
     // Asked again: the Host or the Room can be gone since the read began.
     const inputs = this.neededInputs(roomId, entry);
     if (inputs) await this.startSession(roomId, entry, inputs);
   }
 
-  /** Takes over the stored flag, as a lock message can be lost. True = proven public. */
-  private async syncStoredLock(roomId: string, entry: RoomEntry): Promise<boolean> {
-    const { lockChanges } = entry;
-    try {
-      const isPrivate = await this.deps.isStoredPrivate(roomId);
-      // The answer can be older than a change heard meanwhile, and that change queued a new look.
-      if (entry.closed || entry.lockChanges !== lockChanges) return false;
-      if (isPrivate) this.privateRooms.add(roomId);
-      return !isPrivate;
-    } catch (err) {
-      // Fail closed: a public playlist of a locked Room is worse than a late one.
-      entry.retryAtMs = Date.now() + RETRY_BASE_MS;
-      reactError(err, { roomId }, "Livestream private flag read failed — no packager", {
-        logger: this.deps.logger,
-      });
-      return false;
-    }
-  }
-
-  private async startSession(
-    roomId: string,
-    entry: RoomEntry,
-    inputs: HostInputs,
-  ): Promise<void> {
+  private async startSession(roomId: string, entry: RoomEntry, inputs: HostInputs): Promise<void> {
     const session: Session = { inputs, handle: null, startedAtMs: Date.now(), ending: false };
     entry.session = session;
+    this.locks.setStreaming(roomId, true);
     try {
       const handle = this.deps.createPackager(roomId, inputs, {
         onLive: () => {

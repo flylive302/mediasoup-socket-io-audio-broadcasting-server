@@ -1,7 +1,12 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
+const tier = vi.hoisted(() => ({ on: true }));
 vi.mock("@src/config/index.js", () => ({
   config: {
+    get LIVESTREAM_HLS_ENABLED() {
+      return tier.on;
+    },
+    LIVESTREAM_HLS_LOCK_RECHECK_MS: 30_000,
     JWT_MAX_AGE_SECONDS: 2592000,
     CASCADE_ENABLED: false,
     INTERNAL_API_KEY: "",
@@ -1037,9 +1042,17 @@ describe("EventRouter", () => {
         }),
         setPrivate: vi.fn(async (_roomId: string, isPrivate: boolean) => {
           if (state) state = { ...state, isPrivate };
+          return true;
         }),
       };
     }
+
+    /** What every box is told: the time is the one on the event. */
+    const told = (isPrivate: boolean) => ({
+      roomId: "99",
+      isPrivate,
+      versionMs: Date.UTC(2026, 11, 30, 10),
+    });
 
     const stored = (extra: Record<string, unknown> = {}) => ({
       id: "99",
@@ -1078,7 +1091,12 @@ describe("EventRouter", () => {
       );
       const send = async (body: Record<string, unknown>) => {
         const result = await localRouter.route(
-          createEvent({ event: RELAY_EVENTS.room.ROOM_UPDATED, room_id: 99, payload: body }),
+          createEvent({
+            event: RELAY_EVENTS.room.ROOM_UPDATED,
+            room_id: 99,
+            payload: body,
+            timestamp: "2026-12-30T10:00:00+00:00",
+          }),
         );
         await flushPromises();
         await flushPromises();
@@ -1185,11 +1203,52 @@ describe("EventRouter", () => {
 
       await send(payload({ type }));
 
-      expect(roomManager.onRoomPrivateChanged).toHaveBeenCalledWith("99", isPrivate);
-      expect(io.serverSideEmit.mock.calls).toEqual([
-        ["room:privateChanged", { roomId: "99", isPrivate }],
-      ]);
+      expect(roomManager.onRoomPrivateChanged).toHaveBeenCalledWith(told(isPrivate));
+      expect(io.serverSideEmit.mock.calls).toEqual([["room:privateChanged", told(isPrivate)]]);
       expect(storedWhenTold).toEqual([isPrivate, isPrivate]);
+      expect(stateRepo.setPrivate).toHaveBeenCalledWith("99", isPrivate, told(isPrivate).versionMs, false);
+    });
+
+    it("HLS tier off: stored, but no message to the other boxes", async () => {
+      tier.on = false;
+      try {
+        const { stateRepo, send } = setup(stored());
+        await send(payload());
+
+        expect(stateRepo.current()).toEqual(stored({ isPrivate: true }));
+        expect(io.serverSideEmit).not.toHaveBeenCalled();
+      } finally {
+        tier.on = true;
+      }
+    });
+
+    it("a newer lock or unlock is stored already: this one is told to nobody", async () => {
+      const { stateRepo, roomManager, send } = setup(stored());
+      stateRepo.setPrivate.mockResolvedValue(false as never);
+
+      await send(payload({ type: "public" }));
+      await send(payload({ type: "private" }));
+
+      expect(roomManager.onRoomPrivateChanged).not.toHaveBeenCalled();
+      expect(io.serverSideEmit).not.toHaveBeenCalled();
+    });
+
+    it("an unlock whose write failed is told to every box once a retry stored it", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "Date"] });
+      try {
+        const { stateRepo, roomManager, send } = setup(stored({ isPrivate: true }));
+        stateRepo.setPrivate.mockRejectedValueOnce(new Error("redis down"));
+        await send(payload({ type: "public" }));
+        expect(io.serverSideEmit).not.toHaveBeenCalled();
+
+        await vi.advanceTimersByTimeAsync(30_000);
+
+        expect(stateRepo.current()).toEqual(stored({ isPrivate: false }));
+        expect(roomManager.onRoomPrivateChanged.mock.calls).toEqual([[told(false)]]);
+        expect(io.serverSideEmit.mock.calls).toEqual([["room:privateChanged", told(false)]]);
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it("a lock that could not be stored is told all the same; an unlock is not", async () => {
@@ -1201,8 +1260,8 @@ describe("EventRouter", () => {
       expect(io.serverSideEmit).not.toHaveBeenCalled();
 
       await send(payload({ type: "private" }));
-      expect(roomManager.onRoomPrivateChanged).toHaveBeenCalledWith("99", true);
-      expect(io.serverSideEmit).toHaveBeenCalledWith("room:privateChanged", { roomId: "99", isPrivate: true });
+      expect(roomManager.onRoomPrivateChanged).toHaveBeenCalledWith(told(true));
+      expect(io.serverSideEmit).toHaveBeenCalledWith("room:privateChanged", told(true));
     });
 
     it("a failed lock write is logged and never fails routing", async () => {
