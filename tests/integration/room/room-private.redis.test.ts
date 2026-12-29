@@ -156,11 +156,12 @@ describe("the time of the event guards the stored lock — real Redis", () => {
   it("a Room with no state yet: an older event does not replace the newer one", async ({ skip }) => {
     const repo = new RoomStateRepository(requireRedis(skip));
     const { roomId } = freshRoom();
+    const lookupStartedAtMs = await repo.clockMs();
     expect(await repo.setPrivate(roomId, true, LATE)).toBe(true);
     expect(await repo.setPrivate(roomId, false, EARLY)).toBe(false);
 
     await repo.save(liveState(roomId));
-    await repo.setPrivateFromLookup(roomId, false, 5_000);
+    await repo.setPrivateFromLookup(roomId, false, lookupStartedAtMs);
     expect(await repo.get(roomId)).toMatchObject({ isPrivate: true, privateVersionMs: LATE });
   });
 
@@ -247,7 +248,57 @@ describe("the time of the event guards the stored lock — real Redis", () => {
     const repo = new RoomStateRepository(requireRedis(skip));
     const { roomId, key } = freshRoom();
 
-    await repo.setPrivateFromLookup(roomId, true, 0);
+    await repo.setPrivateFromLookup(roomId, true, await repo.clockMs());
     expect(await redis!.exists(key)).toBe(0);
+  });
+
+  describe("the answer of a lookup against a lock", () => {
+    const pause = () => new Promise((resolve) => setTimeout(resolve, 30));
+
+    it("locked after the lookup began, answer stored late: the lock stays", async ({ skip }) => {
+      const repo = new RoomStateRepository(requireRedis(skip));
+      const { roomId } = freshRoom();
+      await repo.save(liveState(roomId));
+      const lookupStartedAtMs = await repo.clockMs();
+      expect(await repo.setPrivate(roomId, true, EARLY)).toBe(true);
+      await pause();
+
+      await repo.setPrivateFromLookup(roomId, false, lookupStartedAtMs);
+      expect(await repo.get(roomId)).toMatchObject({ isPrivate: true, privateVersionMs: EARLY });
+    });
+
+    it.for([
+      ["a known start: the newer answer is stored", true, false],
+      ["an unknown start: the lock stays", false, true],
+    ] as const)("locked before the lookup, %s", async ([, startIsKnown, isPrivate], { skip }) => {
+      const { repo, roomId } = await locked(skip, true, EARLY);
+      await pause();
+      const lookupStartedAtMs = startIsKnown ? await repo.clockMs() : null;
+
+      await repo.setPrivateFromLookup(roomId, false, lookupStartedAtMs);
+      expect(await repo.get(roomId)).toMatchObject({ isPrivate });
+    });
+
+    it("no lock is noted and the start is unknown: the answer is stored", async ({ skip }) => {
+      const repo = new RoomStateRepository(requireRedis(skip));
+      const { roomId } = freshRoom();
+      await repo.save(liveState(roomId));
+
+      await repo.setPrivateFromLookup(roomId, true, null);
+      expect(await repo.get(roomId)).toMatchObject({ isPrivate: true });
+    });
+
+    // ioredis can send a command again minutes later, after a dead connection is noticed.
+    it.for([
+      ["public: not stored", false, true],
+      ["private: stored", true, false],
+    ] as const)("stored so late that the note of a lock can be gone, %s", async ([, answer, before], { skip }) => {
+      const { repo, roomId } = await locked(skip, before, EARLY);
+      await redis!.del(`room:lock-note:${roomId}`);
+      const anHourAgoMs = (await repo.clockMs()) - 3_600_000;
+
+      await repo.setPrivateFromLookup(roomId, answer, anHourAgoMs);
+      expect(await repo.get(roomId)).toMatchObject({ isPrivate: true });
+    });
   });
 });

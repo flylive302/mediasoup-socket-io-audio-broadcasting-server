@@ -119,7 +119,9 @@ export class RoomStateRepository {
         return 1
       `,
     });
-    // Update-if-exists. An event handled since the lookup began is newer than its answer.
+    // Update-if-exists. An event handled since the lookup began is newer than its answer. Both
+    // times are Redis's own: the command can run long after it was sent. Start unknown: any note
+    // wins. TIME after PTTL, so a clock tick between them can only make the note look newer.
     this.redis.defineCommand("setRoomPrivateFromLookup", {
       numberOfKeys: 2,
       lua: `
@@ -127,10 +129,17 @@ export class RoomStateRepository {
         if not data then return end
         local state = cjson.decode(data)
         state.isPrivate = ARGV[1] == '1'
+        local startedAt = tonumber(ARGV[2])
+        local noteTtl = tonumber(ARGV[4])
         local note = redis.call('GET', KEYS[2])
-        if note and tonumber(ARGV[4]) - redis.call('PTTL', KEYS[2]) <= tonumber(ARGV[2]) then
+        local noteLeft = redis.call('PTTL', KEYS[2])
+        local time = redis.call('TIME')
+        local now = tonumber(time[1]) * 1000 + math.floor(tonumber(time[2]) / 1000)
+        if note and (not startedAt or now - (noteTtl - noteLeft) >= startedAt) then
           state.isPrivate = string.sub(note, 1, 1) == '1'
           state.privateVersionMs = tonumber(string.sub(note, 3)) or state.privateVersionMs
+        elseif startedAt and now - startedAt >= noteTtl and not state.isPrivate then
+          return -- The note of a lock may have expired since: a public answer proves nothing.
         end
         redis.call('SETEX', KEYS[1], tonumber(ARGV[3]), cjson.encode(state))
       `,
@@ -259,11 +268,17 @@ export class RoomStateRepository {
     return result !== 0;
   }
 
-  /** What Laravel answered to a lookup that began `lookupAgeMs` ago. */
+  /** The clock of the Redis that holds the notes; a box's own clock can differ from it. */
+  async clockMs(): Promise<number> {
+    const [seconds, micros] = await this.redis.time();
+    return Number(seconds) * 1000 + Math.floor(Number(micros) / 1000);
+  }
+
+  /** `lookupStartedAtMs` is `clockMs()` from before Laravel was asked; null = unknown. */
   async setPrivateFromLookup(
     roomId: string,
     isPrivate: boolean,
-    lookupAgeMs: number,
+    lookupStartedAtMs: number | null,
   ): Promise<void> {
     this.ensureCommand();
 
@@ -272,7 +287,7 @@ export class RoomStateRepository {
       `${this.PREFIX}${roomId}`,
       `${this.LOCK_NOTE_PREFIX}${roomId}`,
       isPrivate ? "1" : "0",
-      Math.ceil(lookupAgeMs).toString(),
+      lookupStartedAtMs === null ? "" : lookupStartedAtMs.toString(),
       this.TTL.toString(),
       LOCK_NOTE_TTL_MS.toString(),
     );

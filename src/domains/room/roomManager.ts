@@ -37,13 +37,17 @@ import type { LivestreamHlsController } from "@src/domains/livestream-video/hls/
 import type { LockChange } from "@src/domains/livestream-video/hls/stored-lock.js";
 import { retryAsync } from "@src/shared/retry.js";
 
-type ResolvedRoomFacts = Omit<RoomFacts, "ownerId"> & { ownerId: string | null };
+type ResolvedRoomFacts = Omit<RoomFacts, "ownerId"> & {
+  ownerId: string | null;
+  lookupStartedAtMs: number | null;
+};
 
 // No Laravel answer: serve an Audio Room and leave a stored private flag alone.
 const UNKNOWN_ROOM_FACTS: Readonly<ResolvedRoomFacts> = {
   kind: "audio",
   ownerId: null,
   isPrivate: null,
+  lookupStartedAtMs: null,
 };
 
 interface RoomMovingAway {
@@ -594,7 +598,6 @@ export class RoomManager {
   private async doCreateRoom(roomId: string): Promise<RoomMediaCluster> {
     logger.info({ roomId }, "Creating new room");
 
-    const lookupStartedAt = performance.now();
     const facts = await this.resolveRoomFacts(roomId);
 
     // 1. Create RoomMediaCluster (handles its own worker selection)
@@ -654,7 +657,7 @@ export class RoomManager {
       if (facts.kind === "livestream" && facts.isPrivate !== null) {
         // Not awaited: its retries must not hold up the Room. A join after a failed first try can
         // read the older flag; the HLS tier's recheck corrects that once a retry has stored it.
-        void this.storeLookedUpPrivate(roomId, facts.isPrivate, lookupStartedAt);
+        void this.storeLookedUpPrivate(roomId, facts.isPrivate, facts.lookupStartedAtMs);
       }
 
       // 4. Notify Laravel Live (including hosting info for cross-region cascade)
@@ -711,14 +714,24 @@ export class RoomManager {
     return cluster;
   }
 
+  private async readLookupStart(roomId: string): Promise<number | null> {
+    try {
+      return await this.stateRepo.clockMs();
+    } catch (err) {
+      // Never costs the Room. With no start, any noted lock or unlock counts as newer than the answer.
+      reactError(err, { roomId }, "Failed to read the Redis time before the Room lookup");
+      return null;
+    }
+  }
+
   /** A Room locked since the lookup began stays locked. Never costs the Room. */
   private async storeLookedUpPrivate(
     roomId: string,
     isPrivate: boolean,
-    lookupStartedAt: number,
+    lookupStartedAtMs: number | null,
   ): Promise<void> {
     await retryAsync(() =>
-      this.stateRepo.setPrivateFromLookup(roomId, isPrivate, performance.now() - lookupStartedAt),
+      this.stateRepo.setPrivateFromLookup(roomId, isPrivate, lookupStartedAtMs),
     ).catch((err) => reactError(err, { roomId }, "Failed to store the Room's looked-up private flag"));
   }
 
@@ -729,10 +742,11 @@ export class RoomManager {
     if (!config.LIVESTREAM_VIDEO_ENABLED) {
       return UNKNOWN_ROOM_FACTS;
     }
+    const lookupStartedAtMs = await this.readLookupStart(roomId);
     try {
       const facts = await fetchRoomFacts(roomId, this.laravelClient);
       primeRoomOwner(roomId, facts.ownerId);
-      return facts;
+      return { ...facts, lookupStartedAtMs };
     } catch (err) {
       try {
         logger.warn(

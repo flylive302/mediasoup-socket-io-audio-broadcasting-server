@@ -456,6 +456,26 @@ describe("no message between the boxes: B finds the lock by itself", { timeout: 
     expect(viewer.playback).toEqual({ tier: "webrtc", hlsUrl: null });
   });
 
+  it("locked on A during B's lookup, and B's write of the answer reaches Redis late: private", async ({ skip }) => {
+    requireRedis(skip);
+    const { roomId, hostId } = newRoom();
+    const state = boxB.context.roomManager.state;
+    const store = state.setPrivateFromLookup.bind(state);
+    // The arguments are fixed when the box sends; Redis runs the command later.
+    const lateWrite = vi.spyOn(state, "setPrivateFromLookup").mockImplementation(async (...args) => {
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      await store(...args);
+    });
+    cleanups.push(() => lateWrite.mockRestore());
+    const lockedAtMs = Date.now();
+    duringLookup.set(roomId, () => boxA.context.roomManager.state.setPrivate(roomId, true, lockedAtMs));
+
+    await (await openApp(hostId)).join(roomId);
+    await lateWrite.mock.results[0]!.value;
+
+    expect(await state.get(roomId)).toMatchObject({ isPrivate: true, privateVersionMs: lockedAtMs });
+  });
+
   it("a lock from before the lookup does not win over Laravel's newer answer", async ({ skip }) => {
     requireRedis(skip);
     const { roomId, hostId } = newRoom();
