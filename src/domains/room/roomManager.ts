@@ -207,7 +207,7 @@ export class RoomManager {
     this.livestreamHls = livestreamHls;
   }
 
-  /** The Room was locked or unlocked. Every box hears it, so only the one with the Room acts. */
+  /** The Room was locked or unlocked. EventRouter tells every box; only the one with the Room acts. */
   onRoomPrivateChanged(roomId: string, isPrivate: boolean): void {
     if (this.rooms.has(roomId)) this.livestreamHls?.onPrivateChanged(roomId, isPrivate);
   }
@@ -878,6 +878,8 @@ export class RoomManager {
     this.presenceTracker?.forget(roomId);
 
     this.rooms.delete(roomId);
+    // Again: a lock heard since the first call would stay for the Room's next live here.
+    this.livestreamHls?.onRoomClosed(roomId);
     // the Room is now out of the map (no heartbeat can re-submit);
     // drop any status entry a heartbeat buffered mid-cleanup so the next window
     // tick can't flush a stale is_live:true for this closed Room.

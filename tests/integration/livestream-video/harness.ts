@@ -324,6 +324,7 @@ export function createWorld({ awayTimeoutMs = 120_000, hlsEnabled = false } = {}
         hostAway.statusOf(roomId),
       );
     },
+    isStoredPrivate: async () => false,
     createPackager(roomId, inputs, events) {
       const fake: FakePackager = {
         roomId,

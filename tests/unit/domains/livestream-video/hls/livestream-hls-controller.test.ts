@@ -19,7 +19,13 @@ interface Run {
 }
 
 /** `log` holds, in order, every start, stop and send. */
-function setup(opts: { enabled?: boolean; start?: () => Promise<void> } = {}) {
+function setup(
+  opts: {
+    enabled?: boolean;
+    start?: () => Promise<void>;
+    isStoredPrivate?: LivestreamHlsDeps["isStoredPrivate"];
+  } = {},
+) {
   const log: string[] = [];
   const runs: Run[] = [];
   const host: { inputs: HostInputs | null } = { inputs: LIVE };
@@ -40,6 +46,7 @@ function setup(opts: { enabled?: boolean; start?: () => Promise<void> } = {}) {
   const hls = new LivestreamHlsController({
     enabled: opts.enabled ?? true,
     hostInputs: () => host.inputs,
+    isStoredPrivate: opts.isStoredPrivate ?? (async () => false),
     createPackager,
     emit: (ids, _event, { roomId, playback }) => {
       expect(roomId).toBe(ROOM);
@@ -204,6 +211,119 @@ describe("the picture stops: Viewers are told first", () => {
 
     expect(createPackager).not.toHaveBeenCalled();
     expect(hls.enabled).toBe(false);
+  });
+});
+
+describe("the stored flag is read before every start: a lock message can be lost", () => {
+  const CHECKS_MS = 10_000;
+
+  it("stored as private: nothing starts, and the Room counts as private from then on", async () => {
+    const isStoredPrivate = vi.fn(async () => true);
+    const { hls, createPackager } = setup({ isStoredPrivate });
+    expect(hls.isPrivate(ROOM)).toBe(false);
+
+    hls.addViewer(ROOM, "s1");
+    await vi.advanceTimersByTimeAsync(CHECKS_MS);
+
+    expect(isStoredPrivate).toHaveBeenCalledWith(ROOM);
+    expect(createPackager).not.toHaveBeenCalled();
+    expect(hls.isPrivate(ROOM)).toBe(true);
+  });
+
+  it("a restart asks again: locked meanwhile, the stream does not come back", async () => {
+    let stored = false;
+    const { hls, host, log } = await liveRoom({ isStoredPrivate: async () => stored });
+    host.inputs = null;
+    hls.onHostChanged(ROOM);
+    stored = true;
+    host.inputs = LIVE;
+    hls.onHostChanged(ROOM);
+    await vi.advanceTimersByTimeAsync(CHECKS_MS);
+
+    expect(log).toEqual(["tell s1 null", "stop 1"]);
+  });
+
+  it("a failed read starts nothing, is tried again every 2 s, and heals", async () => {
+    const isStoredPrivate = vi.fn(async (): Promise<boolean> => {
+      throw new Error("redis down");
+    });
+    const { hls, log } = setup({ isStoredPrivate });
+
+    hls.addViewer(ROOM, "s1");
+    await vi.advanceTimersByTimeAsync(CHECKS_MS);
+    expect(log).toEqual([]);
+    expect(isStoredPrivate).toHaveBeenCalledTimes(6);
+    expect(hls.isPrivate(ROOM)).toBe(false);
+
+    isStoredPrivate.mockResolvedValue(false);
+    await vi.advanceTimersByTimeAsync(CHECKS_MS);
+    expect(log).toEqual(["start 1"]);
+  });
+
+  it("failed reads do not make a later crash of the packager wait longer", async () => {
+    let redisIsDown = true;
+    const { hls, log, runs } = setup({
+      isStoredPrivate: async () => {
+        if (redisIsDown) throw new Error("redis down");
+        return false;
+      },
+    });
+    hls.addViewer(ROOM, "s1");
+    await vi.advanceTimersByTimeAsync(20_000);
+    redisIsDown = false;
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(log).toEqual(["start 1"]);
+
+    runs[0]!.onFailed("ffmpeg exited");
+    await vi.advanceTimersByTimeAsync(3_000);
+
+    expect(log).toEqual(["start 1", "stop 1", "start 2"]);
+  });
+
+  it("an unlock heard during the read wins over the old value it returns", async () => {
+    const answers: Array<(isPrivate: boolean) => void> = [];
+    const { hls, log } = setup({ isStoredPrivate: () => new Promise((r) => answers.push(r)) });
+    hls.addViewer(ROOM, "s1");
+    await settle();
+
+    hls.onPrivateChanged(ROOM, false);
+    answers[0]!(true);
+    await settle();
+    expect(hls.isPrivate(ROOM)).toBe(false);
+    answers[1]!(false);
+    await settle();
+
+    expect(log).toEqual(["start 1"]);
+  });
+
+  it.each([
+    ["the Host left", (w: ReturnType<typeof setup>) => void (w.host.inputs = null)],
+    ["the Room was locked", (w: ReturnType<typeof setup>) => w.hls.onPrivateChanged(ROOM, true)],
+    ["the server stops", (w: ReturnType<typeof setup>) => w.hls.stopAll()],
+  ])("%s during the read: nothing starts", async (_name, change) => {
+    let answer = (_isPrivate: boolean) => {};
+    const world = setup({ isStoredPrivate: () => new Promise((r) => (answer = r)) });
+    world.hls.addViewer(ROOM, "s1");
+    await settle();
+
+    change(world);
+    answer(false);
+    await settle();
+
+    expect(world.createPackager).not.toHaveBeenCalled();
+  });
+
+  it("the Room closes during the read: its next live here does not start out private", async () => {
+    let answer = (_isPrivate: boolean) => {};
+    const { hls } = setup({ isStoredPrivate: () => new Promise((r) => (answer = r)) });
+    hls.addViewer(ROOM, "s1");
+    await settle();
+
+    hls.onRoomClosed(ROOM);
+    answer(true);
+    await hls.whenIdle();
+
+    expect(hls.isPrivate(ROOM)).toBe(false);
   });
 });
 

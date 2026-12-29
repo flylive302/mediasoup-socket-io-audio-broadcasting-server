@@ -1,3 +1,5 @@
+import { z } from "zod";
+
 export type PlaybackTier = "webrtc" | "hls";
 
 /** How one Viewer gets the live. `hlsUrl` is null for WebRTC, and while no playlist is up. */
@@ -23,3 +25,11 @@ export function decideTier(facts: TierFacts): PlaybackTier {
   if (facts.isHost || facts.isPrivate || facts.hasWebrtcSocket) return "webrtc";
   return facts.webrtcViewers < facts.webrtcViewerLimit ? "webrtc" : "hls";
 }
+
+/** Box to box over the Redis adapter, never to a client: a Room was locked or unlocked. */
+export const ROOM_PRIVATE_CHANGED = "room:privateChanged";
+export const roomPrivateChangedSchema = z.object({
+  roomId: z.string().min(1),
+  isPrivate: z.boolean(),
+});
+export type RoomPrivateChanged = z.infer<typeof roomPrivateChangedSchema>;

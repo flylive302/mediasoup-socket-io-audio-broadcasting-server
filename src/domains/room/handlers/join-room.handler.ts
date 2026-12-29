@@ -26,7 +26,7 @@ import {
   livestreamJoinView,
   type LivestreamJoinView,
 } from "@src/domains/livestream-video/livestream-join.js";
-import { admitViewer } from "@src/domains/livestream-video/hls/admit-viewer.js";
+import { admitViewer, tierPlacesViewers } from "@src/domains/livestream-video/hls/admit-viewer.js";
 import { announceLivestreamEntry } from "@src/domains/livestream-video/livestream-entry.js";
 import {
   assertRoomHasPlace,
@@ -315,8 +315,8 @@ async function processJoin(
   assertNotAbandoned(op);
   const userId = socket.data.user.id;
   // Before the prior Room is left: a refused user stays where they are.
-  // A public Room with the HLS tier on refuses nobody: admitViewer places the Viewer.
-  if (isLivestream && (isPrivate || !context.livestreamHls.enabled)) {
+  // Where the HLS tier places the Viewers nobody is refused: admitViewer does that below.
+  if (isLivestream && (isPrivate || !tierPlacesViewers(roomId, context))) {
     const cap = isPrivate
       ? config.LIVESTREAM_PRIVATE_VIEWER_CAP
       : config.LIVESTREAM_WEBRTC_VIEWER_LIMIT;

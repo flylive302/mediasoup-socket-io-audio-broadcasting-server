@@ -33,6 +33,8 @@ export interface LivestreamHlsDeps {
   enabled: boolean;
   /** Null = nothing to package: no picture, or the Host is away. Local reads only. */
   hostInputs(roomId: string): HostInputs | null;
+  /** Rejects when it cannot be known. */
+  isStoredPrivate(roomId: string): Promise<boolean>;
   createPackager(
     roomId: string,
     inputs: HostInputs,
@@ -64,15 +66,12 @@ interface RoomEntry {
   readonly checkTimer: NodeJS.Timeout;
   failures: number;
   retryAtMs: number;
+  /** How often a lock or unlock was heard. */
+  lockChanges: number;
   closed: boolean;
 }
 
-/**
- * The HLS audience of each Livestream Room, and the one packager that serves it.
- *
- * It compares what a Room needs with what runs, so a missed signal is repaired by the next
- * check. Viewers hear that a playlist is gone at once; the work behind it is queued per Room.
- */
+/** The HLS audience of each Livestream Room, and the one packager that serves it. */
 export class LivestreamHlsController {
   private readonly rooms = new Map<string, RoomEntry>();
   private readonly privateRooms = new Set<string>();
@@ -137,7 +136,10 @@ export class LivestreamHlsController {
     if (!this.enabled) return;
     if (isPrivate) this.privateRooms.add(roomId);
     else this.privateRooms.delete(roomId);
-    this.onHostChanged(roomId);
+    const entry = this.rooms.get(roomId);
+    if (!entry) return;
+    entry.lockChanges++;
+    this.check(roomId, entry);
   }
 
   onRoomClosed(roomId: string): void {
@@ -172,6 +174,7 @@ export class LivestreamHlsController {
       }, CHECK_INTERVAL_MS),
       failures: 0,
       retryAtMs: 0,
+      lockChanges: 0,
       closed: false,
     };
     entry.checkTimer.unref();
@@ -233,9 +236,30 @@ export class LivestreamHlsController {
       await handle?.packager.stop();
       this.deps.logger.info({ roomId }, "Livestream packager stopped");
     }
-    if (entry.session) return;
+    if (entry.session || !this.neededInputs(roomId, entry)) return;
+    if (!(await this.syncStoredLock(roomId, entry))) return;
+    // Asked again: the Host or the Room can be gone since the read began.
     const inputs = this.neededInputs(roomId, entry);
     if (inputs) await this.startSession(roomId, entry, inputs);
+  }
+
+  /** Takes over the stored flag, as a lock message can be lost. True = proven public. */
+  private async syncStoredLock(roomId: string, entry: RoomEntry): Promise<boolean> {
+    const { lockChanges } = entry;
+    try {
+      const isPrivate = await this.deps.isStoredPrivate(roomId);
+      // The answer can be older than a change heard meanwhile, and that change queued a new look.
+      if (entry.closed || entry.lockChanges !== lockChanges) return false;
+      if (isPrivate) this.privateRooms.add(roomId);
+      return !isPrivate;
+    } catch (err) {
+      // Fail closed: a public playlist of a locked Room is worse than a late one.
+      entry.retryAtMs = Date.now() + RETRY_BASE_MS;
+      reactError(err, { roomId }, "Livestream private flag read failed — no packager", {
+        logger: this.deps.logger,
+      });
+      return false;
+    }
   }
 
   private async startSession(

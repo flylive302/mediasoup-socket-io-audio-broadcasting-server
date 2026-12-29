@@ -11,6 +11,7 @@ import { hostInputsOf } from "./host-inputs.js";
 import { LivestreamHlsController } from "./livestream-hls-controller.js";
 import { LivestreamPackager } from "./livestream-packager.js";
 import { openPackagerLegs } from "./packager-legs.js";
+import { ROOM_PRIVATE_CHANGED, roomPrivateChangedSchema } from "./playback.js";
 
 export { LivestreamHlsController } from "./livestream-hls-controller.js";
 export type { LivestreamPlayback } from "./playback.js";
@@ -47,6 +48,11 @@ export function createLivestreamHls(
         roomManager.livestreamHostOf(roomId),
         roomManager.livestreamHostAway.statusOf(roomId),
       ),
+    async isStoredPrivate(roomId) {
+      const state = await roomManager.state.get(roomId);
+      if (!state) throw new Error("The Room has no stored state");
+      return state.isPrivate === true;
+    },
     createPackager(roomId, inputs, events) {
       if (!store) throw new Error("Livestream HLS is off");
       // New for every run: the CDN keeps segments, so a reused name would replay the old picture.
@@ -74,5 +80,18 @@ export function createLivestreamHls(
       io.local.to(socketIds).emit(event, payload);
     },
     logger,
+  });
+}
+
+/** With a queue only one box gets the Laravel event; the others hear of the lock here. */
+export function listenForPrivateChanges(io: Server, roomManager: RoomManager): void {
+  io.on(ROOM_PRIVATE_CHANGED, (payload: unknown) => {
+    // GATE
+    const change = roomPrivateChangedSchema.safeParse(payload);
+    if (!change.success) {
+      logger.warn({ issues: change.error.issues }, "Bad lock message from another box — dropped");
+      return;
+    }
+    roomManager.onRoomPrivateChanged(change.data.roomId, change.data.isPrivate);
   });
 }

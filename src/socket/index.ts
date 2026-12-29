@@ -28,7 +28,7 @@ import { PresenceTracker } from "@src/domains/room/presence-tracker.js";
 import { StatusCoalescer } from "@src/domains/room/status-coalescer.js";
 import { RoomModeService } from "@src/domains/room/mode/room-mode.service.js";
 import { createBroadcastController, MixerPortRegistry } from "@src/domains/broadcast/index.js";
-import { createLivestreamHls } from "@src/domains/livestream-video/hls/index.js";
+import { createLivestreamHls, listenForPrivateChanges } from "@src/domains/livestream-video/hls/index.js";
 import { finalizeLeave } from "@src/domains/room/leave-finalizer.js";
 import { closeRoomOps } from "@src/domains/room/room-op-queue.js";
 import { PresenceService } from "@src/domains/presence/index.js";
@@ -146,6 +146,7 @@ export async function initializeSocket(
 
   const livestreamHls = createLivestreamHls(io, roomManager, packagerPorts);
   roomManager.setLivestreamHls(livestreamHls);
+  listenForPrivateChanges(io, roomManager);
   // The one place every way out of a Room passes: leave, disconnect, kick and close.
   io.sockets.adapter.on("leave-room", (roomId: string, socketId: string) =>
     livestreamHls.removeViewer(roomId, socketId),

@@ -113,15 +113,18 @@ describe("SegmentMirror", () => {
   });
 
   it("keeps a bounded number of old segments, and always those in the list", async () => {
-    for (let n = 0; n < 200; n++) {
-      await write(Math.max(0, n - 5), n);
+    let kept: string[] = [];
+    // Long enough for two clean-ups of 20: with only one, 55 would be left.
+    for (let n = 0; n < 75; n++) {
+      const oldestListed = Math.max(0, n - 5);
+      await write(oldestListed, n);
       await mirror.pass();
-    }
 
-    const kept = [...store.files.keys()].filter((k) => k.includes("/480p/seg-"));
-    expect(kept.length).toBeLessThan(50);
+      kept = [...store.files.keys()].filter((k) => k.includes("/480p/seg-"));
+      expect(kept.length).toBeLessThan(50);
+      for (let i = oldestListed; i <= n; i++) expect(kept).toContain(`${PREFIX}/480p/${seg(i)}`);
+    }
     expect(kept.length).toBeGreaterThanOrEqual(30);
-    for (let n = 194; n < 200; n++) expect(kept).toContain(`${PREFIX}/480p/${seg(n)}`);
   });
 
   it("the end: an ENDLIST for each variant, then nothing is left", async () => {

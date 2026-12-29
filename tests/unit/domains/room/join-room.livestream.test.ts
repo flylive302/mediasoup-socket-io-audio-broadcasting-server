@@ -93,6 +93,7 @@ function hlsController(enabled: boolean) {
   return new LivestreamHlsController({
     enabled,
     hostInputs: () => null,
+    isStoredPrivate: async () => false,
     createPackager: () => {
       throw new Error("no packager in this test");
     },
@@ -214,6 +215,10 @@ async function join(
     hlsViewers?: string[];
     /** Unset = the HLS tier is off. */
     hls?: LivestreamHlsController;
+    /** This box only relays the Room from another one. */
+    isEdge?: boolean;
+    /** Runs in the middle of the join, after the places were counted. */
+    midJoin?: () => void;
     /** The Room this socket is in now. */
     priorRoomId?: string;
   } = {},
@@ -229,6 +234,21 @@ async function join(
     w.context.clientManager.getSocketIdsByUserInRoom.mockImplementation((id: number) =>
       id === HOST_ID ? (opts.hostSockets ?? []) : (opts.ownSockets ?? []),
     );
+  }
+  if (opts.isEdge) {
+    (w.context as { cascadeCoordinator: unknown }).cascadeCoordinator = {
+      isEdgeRoom: () => true,
+      handleCrossRegionJoin: async () => ({ isEdge: true }),
+      fetchAndPipeExistingProducers: async () => [],
+      fetchOriginParticipants: async () => [],
+      fetchOriginRoomSnapshot: async () => null,
+    };
+  }
+  if (opts.midJoin) {
+    w.context.seatRepository.reclaimSeat.mockImplementation(async () => {
+      opts.midJoin!();
+      return { reclaimed: false };
+    });
   }
   if (opts.priorRoomId) {
     w.context.clientManager.getClient.mockReturnValue({ roomId: opts.priorRoomId });
@@ -766,10 +786,29 @@ describe("room:join in a Livestream Room — the playback tier (limit 4)", () =>
 
   it("a Room locked while the join was running: WebRTC, whatever the stored flag said", async () => {
     const controller = hls();
-    controller.onPrivateChanged(ROOM, true);
-    const { ack } = await join("livestream", 50, { hls: controller, state: publicState });
+    const { ack } = await join("livestream", 50, {
+      hls: controller,
+      state: publicState,
+      midJoin: () => controller.onPrivateChanged(ROOM, true),
+    });
 
     expect(ack.playback).toEqual(WEBRTC);
+  });
+
+  it("tier on, but this box is a cascade edge of the Room: no HLS here, so the limit is a cap", async () => {
+    const inside = await join("livestream", LIMIT, { hls: hls(), state: publicState, isEdge: true });
+    expect(inside.ack.playback).toEqual(WEBRTC);
+
+    const over = await join("livestream", LIMIT + 1, { hls: hls(), state: publicState, isEdge: true });
+    expect(over.ack).toEqual({ success: false, error: "room_full", cap: LIMIT });
+  });
+
+  it("the lock was heard but could not be stored: no HLS, so the limit is a cap", async () => {
+    const controller = hls();
+    controller.onPrivateChanged(ROOM, true);
+    const { ack } = await join("livestream", LIMIT + 1, { hls: controller, state: publicState });
+
+    expect(ack).toEqual({ success: false, error: "room_full", cap: LIMIT });
   });
 
   it("a full public Room refuses nobody", async () => {

@@ -99,6 +99,7 @@ function createMockIO() {
     to: vi.fn().mockReturnValue(toReturnValue),
     in: vi.fn().mockReturnValue({ disconnectSockets: disconnectSocketsFn }),
     emit: vi.fn(),
+    serverSideEmit: vi.fn(),
     _disconnectSocketsFn: disconnectSocketsFn,
     sockets: {
       sockets: new Map([["local-socket-1", {}]]),
@@ -1175,12 +1176,33 @@ describe("EventRouter", () => {
     it.each([
       ["private", true],
       ["public", false],
-    ])("type %s is handed to the Room manager, so an open HLS stream follows the lock", async (type, isPrivate) => {
-      const { roomManager, send } = setup(stored());
+    ])("type %s is told to this box and to the others, once it is stored", async (type, isPrivate) => {
+      const { stateRepo, roomManager, send } = setup(stored({ isPrivate: !isPrivate }));
+      const storedWhenTold: unknown[] = [];
+      const noteStored = () => void storedWhenTold.push(stateRepo.current()?.isPrivate);
+      roomManager.onRoomPrivateChanged.mockImplementation(noteStored);
+      io.serverSideEmit.mockImplementation(noteStored);
 
       await send(payload({ type }));
 
       expect(roomManager.onRoomPrivateChanged).toHaveBeenCalledWith("99", isPrivate);
+      expect(io.serverSideEmit.mock.calls).toEqual([
+        ["room:privateChanged", { roomId: "99", isPrivate }],
+      ]);
+      expect(storedWhenTold).toEqual([isPrivate, isPrivate]);
+    });
+
+    it("a lock that could not be stored is told all the same; an unlock is not", async () => {
+      const { stateRepo, roomManager, send } = setup(stored());
+      stateRepo.setPrivate.mockRejectedValue(new Error("redis down"));
+
+      await send(payload({ type: "public" }));
+      expect(roomManager.onRoomPrivateChanged).not.toHaveBeenCalled();
+      expect(io.serverSideEmit).not.toHaveBeenCalled();
+
+      await send(payload({ type: "private" }));
+      expect(roomManager.onRoomPrivateChanged).toHaveBeenCalledWith("99", true);
+      expect(io.serverSideEmit).toHaveBeenCalledWith("room:privateChanged", { roomId: "99", isPrivate: true });
     });
 
     it("a failed lock write is logged and never fails routing", async () => {
