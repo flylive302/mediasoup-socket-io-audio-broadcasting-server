@@ -28,13 +28,16 @@ output "workers_per_instance" {
 }
 
 output "alarm_names" {
-  description = "Names of every CloudWatch alarm this module declares (2 visibility-only connection alarms + 2 NLB/outage alarms) — consumed by the root alarm_names output for scripts/verify-alarms.mjs"
-  value = [
-    aws_cloudwatch_metric_alarm.high_connections.alarm_name,
-    aws_cloudwatch_metric_alarm.low_connections.alarm_name,
-    aws_cloudwatch_metric_alarm.zero_healthy_hosts.alarm_name,
-    aws_cloudwatch_metric_alarm.refresh_unhealthy_sustained.alarm_name,
-  ]
+  description = "Names of every CloudWatch alarm this module declares (2 visibility-only connection alarms + 2 NLB/outage alarms + the daily traffic alarm when network_out_alarm_bytes_per_day is set) — consumed by the root alarm_names output for scripts/verify-alarms.mjs"
+  value = concat(
+    [
+      aws_cloudwatch_metric_alarm.high_connections.alarm_name,
+      aws_cloudwatch_metric_alarm.low_connections.alarm_name,
+      aws_cloudwatch_metric_alarm.zero_healthy_hosts.alarm_name,
+      aws_cloudwatch_metric_alarm.refresh_unhealthy_sustained.alarm_name,
+    ],
+    aws_cloudwatch_metric_alarm.network_out_daily[*].alarm_name,
+  )
 }
 
 output "user_data_rendered" {

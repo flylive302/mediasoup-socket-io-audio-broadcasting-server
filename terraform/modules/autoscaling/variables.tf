@@ -588,6 +588,12 @@ variable "hls_public_base_url" {
   default     = ""
 }
 
+variable "livestream_video_enabled" {
+  description = "Switches on Video Rooms (LIVESTREAM_VIDEO_ENABLED)"
+  type        = bool
+  default     = false
+}
+
 variable "livestream_hls_enabled" {
   description = "Enable the livestream HLS tier. Shares the HLS_R2_* settings with the broadcast HLS tier, so set those too"
   type        = bool
@@ -631,6 +637,17 @@ variable "alarm_notification_topic_arn" {
   description = "SNS topic ARN for alarm notifications (zero healthy hosts, etc.)"
   type        = string
   default     = ""
+}
+
+variable "network_out_alarm_bytes_per_day" {
+  description = "Alarm when one region's fleet sends more than this many bytes in a day (spend guard). null creates no alarm"
+  type        = number
+  default     = null
+
+  validation {
+    condition     = var.network_out_alarm_bytes_per_day == null ? true : var.network_out_alarm_bytes_per_day > 0
+    error_message = "network_out_alarm_bytes_per_day must be null or > 0."
+  }
 }
 
 # --- MSAB Application Config ---

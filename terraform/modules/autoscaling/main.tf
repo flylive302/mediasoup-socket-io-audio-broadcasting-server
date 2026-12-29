@@ -151,6 +151,8 @@ resource "aws_launch_template" "msab" {
   # User data script — same as compute module. Gzipped because the rendered
   # script (~28KB) exceeds EC2's 16KB user-data limit; cloud-init decompresses
   # transparently. Tests assert on the user_data_rendered output, not this attr.
+  # Any new line in the script, even an inert flag, makes a new template version
+  # and so an instance refresh that cuts live sockets.
   user_data = base64gzip(local.user_data_rendered)
   # Metadata options (IMDSv2 required)
   metadata_options {
@@ -442,6 +444,29 @@ resource "aws_cloudwatch_metric_alarm" "zero_healthy_hosts" {
   ok_actions    = var.alarm_notification_topic_arn != "" ? [var.alarm_notification_topic_arn] : []
 }
 
+resource "aws_cloudwatch_metric_alarm" "network_out_daily" {
+  count = var.network_out_alarm_bytes_per_day == null ? 0 : 1
+
+  alarm_name          = "${local.env_prefix}-network-out-daily"
+  comparison_operator = "GreaterThanThreshold"
+  evaluation_periods  = 1
+  datapoints_to_alarm = 1
+  metric_name         = "NetworkOut"
+  namespace           = "AWS/EC2"
+  period              = 86400
+  statistic           = "Sum"
+  threshold           = var.network_out_alarm_bytes_per_day
+  alarm_description   = "WARNING: the fleet sent more than ${var.network_out_alarm_bytes_per_day} bytes in one day - check data transfer spend"
+  treat_missing_data  = "notBreaching"
+
+  dimensions = {
+    AutoScalingGroupName = aws_autoscaling_group.msab.name
+  }
+
+  alarm_actions = var.alarm_notification_topic_arn != "" ? [var.alarm_notification_topic_arn] : []
+  ok_actions    = var.alarm_notification_topic_arn != "" ? [var.alarm_notification_topic_arn] : []
+}
+
 # Rendered user-data script. Kept as a local (and exposed via the
 # user_data_rendered output) so tests can assert on the plain text — the
 # launch template carries it gzipped, which base64decode() alone can't unpack.
@@ -502,6 +527,7 @@ locals {
     hls_r2_bucket                 = var.hls_r2_bucket
     hls_public_base_url           = var.hls_public_base_url
 
+    livestream_video_enabled       = var.livestream_video_enabled
     livestream_hls_enabled         = var.livestream_hls_enabled
     livestream_webrtc_viewer_limit = var.livestream_webrtc_viewer_limit
 

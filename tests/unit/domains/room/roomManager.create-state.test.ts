@@ -35,6 +35,7 @@ vi.mock("@src/domains/media/roomMediaCluster.js", () => ({
     initialize = vi.fn().mockResolvedValue(undefined);
     close = vi.fn().mockResolvedValue(undefined);
     setActiveSpeakerDetector = vi.fn();
+    setOnProducerClosed = vi.fn();
   },
 }));
 
@@ -47,9 +48,8 @@ vi.mock("@src/domains/media/activeSpeaker.js", () => ({
 
 import { RoomManager } from "@src/domains/room/roomManager.js";
 
-function makeRoomManager(getRoomData = vi.fn()) {
+function makeRoomManager(getRoomData = vi.fn(), redis: any = {}) {
   const workerManager = { setOnWorkerDied: vi.fn() } as any;
-  const redis = {} as any;
   const io = {} as any;
   const laravelClient = {
     updateRoomStatus: vi.fn().mockResolvedValue(undefined),
@@ -125,6 +125,7 @@ describe("RoomManager stores whether a new Room is private", () => {
   };
   const answers = (is_private: boolean | null) =>
     vi.fn().mockResolvedValue({ owner_id: 42, max_seats: null, kind: "audio", is_private });
+  const STARTED_AT_MS = 1_798_000_000_123;
   const laravelDown = () => vi.fn().mockRejectedValue(new Error("Laravel down"));
 
   beforeEach(() => {
@@ -140,6 +141,7 @@ describe("RoomManager stores whether a new Room is private", () => {
       get: vi.fn().mockResolvedValue(stored),
       save: vi.fn().mockResolvedValue(undefined),
       setPrivate: vi.fn().mockResolvedValue(undefined),
+      clockMs: vi.fn().mockResolvedValue(STARTED_AT_MS),
     };
     (rm as any).stateRepo = stateRepo;
     return { stateRepo, created: rm.getOrCreateRoom("room-1") };
@@ -190,10 +192,106 @@ describe("RoomManager stores whether a new Room is private", () => {
       get: vi.fn().mockResolvedValue(existing),
       save: vi.fn(),
       setPrivate: vi.fn().mockRejectedValue(new Error("redis down")),
+      clockMs: vi.fn().mockResolvedValue(STARTED_AT_MS),
     };
 
     await expect(rm.getOrCreateRoom("room-1")).resolves.toBeDefined();
     expect(rm.getRoom("room-1")).toBeDefined();
+  });
+
+  describe("a Livestream Room: a lock handled during the lookup is newer than its answer", () => {
+    const livestream = (is_private: boolean | null, takesMs = 0) =>
+      vi.fn(
+        () =>
+          new Promise((resolve) =>
+            setTimeout(
+              () => resolve({ owner_id: 42, max_seats: null, kind: "livestream", is_private }),
+              takesMs,
+            ),
+          ),
+      );
+    function createLivestream(getRoomData: ReturnType<typeof vi.fn>, stored: object | null) {
+      const order: string[] = [];
+      const rm = makeRoomManager(
+        vi.fn((...args) => {
+          order.push("laravel");
+          return getRoomData(...args);
+        }),
+      );
+      const stateRepo = {
+        // Answers a tick late, so a lookup that did not wait for it would come first.
+        clockMs: vi.fn(async (): Promise<number> => {
+          await Promise.resolve();
+          order.push("clock");
+          return STARTED_AT_MS;
+        }),
+        get: vi.fn().mockResolvedValue(stored),
+        save: vi.fn(async () => void order.push("save")),
+        setPrivate: vi.fn(),
+        setPrivateFromLookup: vi.fn(async () => void order.push("lookup")),
+      };
+      (rm as any).stateRepo = stateRepo;
+      return { rm, stateRepo, order };
+    }
+
+    beforeEach(() => vi.useFakeTimers());
+    afterEach(() => vi.useRealTimers());
+
+    it.each([
+      ["a new Room", null, ["clock", "laravel", "save", "lookup"]],
+      ["an existing Room", existing, ["clock", "laravel", "lookup"]],
+    ])("%s: the answer is stored last, with the Redis time from before Laravel was asked", async (_name, stored, expected) => {
+      const { rm, stateRepo, order } = createLivestream(livestream(false, 1_500), stored);
+      const created = rm.getOrCreateRoom("room-1");
+      await vi.advanceTimersByTimeAsync(1_500);
+      await created;
+      rm.stopLivestreamRooms();
+
+      expect(order).toEqual(expected);
+      expect(stateRepo.setPrivateFromLookup).toHaveBeenCalledExactlyOnceWith(
+        "room-1",
+        false,
+        STARTED_AT_MS,
+      );
+      expect(stateRepo.setPrivate).not.toHaveBeenCalled();
+    });
+
+    it("Redis does not tell its time: the Room is created, and the lookup's start is unknown", async () => {
+      const { rm, stateRepo, order } = createLivestream(livestream(false), null);
+      stateRepo.clockMs.mockRejectedValue(new Error("Command timed out"));
+      const created = rm.getOrCreateRoom("room-1");
+      await vi.advanceTimersByTimeAsync(0);
+      await created;
+      rm.stopLivestreamRooms();
+
+      expect(rm.getRoom("room-1")).toBeDefined();
+      expect(stateRepo.clockMs).toHaveBeenCalledTimes(1);
+      expect(order).toEqual(["laravel", "save", "lookup"]);
+      expect(stateRepo.setPrivateFromLookup).toHaveBeenCalledExactlyOnceWith("room-1", false, null);
+    });
+
+    it("an old backend that does not say: the stored value is left alone", async () => {
+      const { rm, stateRepo } = createLivestream(livestream(null), existing);
+      const created = rm.getOrCreateRoom("room-1");
+      await vi.advanceTimersByTimeAsync(0);
+      await created;
+      rm.stopLivestreamRooms();
+
+      expect(stateRepo.setPrivateFromLookup).not.toHaveBeenCalled();
+    });
+
+    it("a failed write is tried again, and never costs or delays the Room", async () => {
+      const { rm, stateRepo } = createLivestream(livestream(false), null);
+      stateRepo.setPrivateFromLookup.mockRejectedValue(new Error("redis down"));
+      const created = rm.getOrCreateRoom("room-1");
+      await vi.advanceTimersByTimeAsync(0);
+      await created;
+      expect(rm.getRoom("room-1")).toBeDefined();
+      rm.stopLivestreamRooms();
+
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(stateRepo.setPrivateFromLookup).toHaveBeenCalledTimes(3);
+    });
   });
 
   it("flag off: asks Laravel nothing and leaves the stored value alone", async () => {
@@ -204,5 +302,22 @@ describe("RoomManager stores whether a new Room is private", () => {
 
     expect(getRoomData).not.toHaveBeenCalled();
     expect(stateRepo.setPrivate).not.toHaveBeenCalled();
+  });
+
+  it("flag off: Redis gets the read and the save of the state, and no other command", async () => {
+    flags.LIVESTREAM_VIDEO_ENABLED = false;
+    const commands: string[] = [];
+    const redis = new Proxy(
+      {},
+      {
+        get: (_target, command: string) => async () => {
+          commands.push(command);
+          return null;
+        },
+      },
+    );
+    await makeRoomManager(answers(false), redis).getOrCreateRoom("room-1");
+
+    expect(commands).toEqual(["get", "setex"]);
   });
 });

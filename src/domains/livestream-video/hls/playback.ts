@@ -32,4 +32,3 @@ export const roomPrivateChangedSchema = z.object({
   roomId: z.string().min(1),
   isPrivate: z.boolean(),
 });
-export type RoomPrivateChanged = z.infer<typeof roomPrivateChangedSchema>;

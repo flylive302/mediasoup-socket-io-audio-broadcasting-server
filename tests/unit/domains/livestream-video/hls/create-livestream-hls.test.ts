@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 const config = vi.hoisted(() => ({
   LIVESTREAM_HLS_ENABLED: false,
@@ -11,6 +11,7 @@ const config = vi.hoisted(() => ({
   HLS_WORK_DIR: "/tmp/never-written",
   HLS_FFMPEG_PATH: "ffmpeg",
   INSTANCE_ID: "self",
+  LIVESTREAM_HLS_LOCK_RECHECK_MS: 30_000,
 }));
 vi.mock("@src/config/index.js", () => ({ config }));
 const logger = vi.hoisted(() => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }));
@@ -93,9 +94,11 @@ describe("a lock or unlock told by another box", () => {
 
   it("is handed to the Room manager", () => {
     const { io, onRoomPrivateChanged } = listening();
-    io.emit("room:privateChanged", { roomId: "7", isPrivate: true });
+    io.emit("room:privateChanged", { roomId: "7", isPrivate: true, versionMs: 100 });
 
-    expect(onRoomPrivateChanged.mock.calls).toEqual([["7", true]]);
+    expect(onRoomPrivateChanged.mock.calls).toEqual([
+      [{ roomId: "7", isPrivate: true, versionMs: 100 }],
+    ]);
     expect(logger.warn).not.toHaveBeenCalled();
   });
 
@@ -107,6 +110,7 @@ describe("a lock or unlock told by another box", () => {
     [{ roomId: "", isPrivate: true }],
     [{ roomId: "7" }],
     [{ roomId: "7", isPrivate: "false" }],
+    [{ roomId: "7", isPrivate: false, versionMs: "100" }],
   ])("a bad payload (%o) is logged and dropped", (payload) => {
     const { io, onRoomPrivateChanged } = listening();
     io.emit("room:privateChanged", payload);
@@ -116,31 +120,88 @@ describe("a lock or unlock told by another box", () => {
   });
 });
 
+function roomsWithHls() {
+  config.LIVESTREAM_HLS_ENABLED = true;
+  const io = { to: () => ({ emit: vi.fn() }) };
+  const status = { flushNow: async () => {}, forget: vi.fn() };
+  const redis = { del: async () => 1 };
+  const rooms = new RoomManager(
+    { setOnWorkerDied: vi.fn() } as never,
+    redis as never,
+    io as never,
+    {} as never,
+    status as never,
+  );
+  const hls = createLivestreamHls(io as never, rooms, {} as never);
+  rooms.setLivestreamHls(hls);
+  return { rooms, hls };
+}
+
+describe("a lock of a Room on this box", () => {
+  it.each([
+    ["livestream", 1],
+    ["audio", 0],
+  ])("%s: the HLS tier is told %i times", (kind, times) => {
+    const { rooms, hls } = roomsWithHls();
+    const told = vi.spyOn(hls, "onPrivateChanged");
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (rooms as any).rooms.set("7", { kind });
+
+    rooms.onRoomPrivateChanged({ roomId: "7", isPrivate: true, versionMs: 100 });
+
+    expect(told).toHaveBeenCalledTimes(times);
+    hls.stopAll();
+  });
+});
+
 describe("a Room that closes", () => {
   it("a lock heard while it closes does not stay for its next live on this box", async () => {
-    config.LIVESTREAM_HLS_ENABLED = true;
-    const io = { to: () => ({ emit: vi.fn() }) };
-    const status = { flushNow: async () => {}, forget: vi.fn() };
-    const redis = { del: async () => 1 };
-    const rooms = new RoomManager(
-      { setOnWorkerDied: vi.fn() } as never,
-      redis as never,
-      io as never,
-      {} as never,
-      status as never,
-    );
-    const hls = createLivestreamHls(io as never, rooms, {} as never);
-    rooms.setLivestreamHls(hls);
+    const { rooms, hls } = roomsWithHls();
     const heardWhileClosing = vi.fn(async () => {
-      rooms.onRoomPrivateChanged("7", true);
+      rooms.onRoomPrivateChanged({ roomId: "7", isPrivate: true, versionMs: 100 });
       expect(hls.isPrivate("7")).toBe(true);
     });
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    (rooms as any).rooms.set("7", { close: heardWhileClosing });
+    (rooms as any).rooms.set("7", { kind: "livestream", close: heardWhileClosing });
 
     await rooms.closeRoom("7", "livestream_ended");
 
     expect(heardWhileClosing).toHaveBeenCalledTimes(1);
     expect(hls.isPrivate("7")).toBe(false);
+  });
+});
+
+describe("a Room held private is compared with its stored state", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it.each([
+    ["set by a newer event: released", { isPrivate: false, privateVersionMs: 200 }, false],
+    ["set by an older event: kept", { isPrivate: false, privateVersionMs: 50 }, true],
+    ["set by a lookup, which has no time: kept", { isPrivate: false }, true],
+    ["no state at all: kept", null, true],
+  ])("%s", async (_name, stored, stillPrivate) => {
+    vi.useFakeTimers();
+    config.LIVESTREAM_HLS_ENABLED = true;
+    const get = vi.fn(async () => stored);
+    const hls = createLivestreamHls({} as never, { state: { get } } as never, {} as never);
+    hls.onPrivateChanged("7", true, 100);
+    await vi.advanceTimersByTimeAsync(config.LIVESTREAM_HLS_LOCK_RECHECK_MS);
+
+    expect(get.mock.calls).toEqual([["7"]]);
+    expect(hls.isPrivate("7")).toBe(stillPrivate);
+    hls.stopAll();
+  });
+
+  it("tier off: no timer and no Redis read", async () => {
+    vi.useFakeTimers();
+    config.LIVESTREAM_HLS_ENABLED = false;
+    const get = vi.fn(async () => null);
+    const hls = createLivestreamHls({} as never, { state: { get } } as never, {} as never);
+    hls.addViewer("7", "s1");
+    hls.onPrivateChanged("7", true, 100);
+    await vi.advanceTimersByTimeAsync(config.LIVESTREAM_HLS_LOCK_RECHECK_MS * 5);
+
+    expect(vi.getTimerCount()).toBe(0);
+    expect(get).toHaveBeenCalledTimes(0);
   });
 });

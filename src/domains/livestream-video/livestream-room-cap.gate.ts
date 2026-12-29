@@ -1,9 +1,24 @@
 import type { AppContext } from "@src/context.js";
+import { config } from "@src/config/index.js";
+import { tierPlacesViewers } from "./hls/admit-viewer.js";
 
 export class RoomFullError extends Error {
   constructor(readonly cap: number) {
     super(`Livestream Room is full (cap ${cap})`);
   }
+}
+
+// GATE — pure, local reads only. Null = no cap: the HLS tier places the Viewers.
+export function roomCapOf(
+  roomId: string,
+  isStoredPrivate: boolean,
+  context: AppContext,
+): number | null {
+  // The stored flag can be older than the lock this box heard.
+  if (isStoredPrivate || context.livestreamHls.isPrivate(roomId)) {
+    return config.LIVESTREAM_PRIVATE_VIEWER_CAP;
+  }
+  return tierPlacesViewers(roomId, context) ? null : config.LIVESTREAM_WEBRTC_VIEWER_LIMIT;
 }
 
 // GATE — pure, local reads only. Counts this box's sockets: one box serves the whole

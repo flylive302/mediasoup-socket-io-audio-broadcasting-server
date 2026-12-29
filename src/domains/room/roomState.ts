@@ -1,8 +1,19 @@
 import type { Redis } from "ioredis";
+import { ROOM_UPDATED_VERSION_KEY, VERSION_TTL_SECONDS } from "@src/infrastructure/event-ordering.js";
 import type { RoomMode, RoomState } from "./types.js";
+
+export interface StoredRoomState extends RoomState {
+  /** Time on the Laravel event that set `isPrivate`. Absent while only a lookup has set it. */
+  privateVersionMs?: number;
+}
+
+/** Longer than any Room creation, which is what reads the note. */
+const LOCK_NOTE_TTL_MS = 60_000;
 
 export class RoomStateRepository {
   private readonly PREFIX = "room:state:";
+  /** The last lock or unlock, "1:<version>" or "0:<version>", also for a Room with no state yet. */
+  private readonly LOCK_NOTE_PREFIX = "room:lock-note:";
   private readonly TTL = 86400; // 24 hours
   private commandDefined = false;
 
@@ -72,15 +83,65 @@ export class RoomStateRepository {
         return state.liveStartedAt
       `,
     });
-    // Update-if-exists, like setRoomMode.
+    // Update-if-exists, like setRoomMode. Of two equal times (whole seconds) the later write wins,
+    // except the retry of an unlock. The state may have no time and any command can run late, so
+    // an unlock is also held against the last room.updated accepted or stored (KEYS[3]).
     this.redis.defineCommand("setRoomPrivate", {
-      numberOfKeys: 1,
+      numberOfKeys: 3,
+      lua: `
+        local data = redis.call('GET', KEYS[1])
+        local state = data and cjson.decode(data)
+        local known
+        if state then
+          known = state.privateVersionMs
+        else
+          known = tonumber(string.sub(redis.call('GET', KEYS[2]) or '', 3))
+        end
+        local version = tonumber(ARGV[2])
+        local unlock = ARGV[1] == '0'
+        local retriedUnlock = unlock and ARGV[3] == '1'
+        if retriedUnlock and not version then return 0 end
+        local accepted = version and tonumber(redis.call('GET', KEYS[3]) or '')
+        if unlock and accepted and accepted > version then return 0 end
+        if known and version then
+          if known > version then return 0 end
+          if known == version and retriedUnlock then return 0 end
+        end
+        if state then
+          state.isPrivate = ARGV[1] == '1'
+          state.privateVersionMs = version or known
+          redis.call('SETEX', KEYS[1], tonumber(ARGV[4]), cjson.encode(state))
+        end
+        redis.call('SET', KEYS[2], ARGV[1] .. ':' .. ARGV[2], 'PX', tonumber(ARGV[5]))
+        if version and (not accepted or accepted < version) then
+          redis.call('SET', KEYS[3], ARGV[2], 'EX', tonumber(ARGV[6]))
+        end
+        return 1
+      `,
+    });
+    // Update-if-exists. An event handled since the lookup began is newer than its answer. Both
+    // times are Redis's own: the command can run long after it was sent. Start unknown: any note
+    // wins. TIME after PTTL, so a clock tick between them can only make the note look newer.
+    this.redis.defineCommand("setRoomPrivateFromLookup", {
+      numberOfKeys: 2,
       lua: `
         local data = redis.call('GET', KEYS[1])
         if not data then return end
         local state = cjson.decode(data)
         state.isPrivate = ARGV[1] == '1'
-        redis.call('SETEX', KEYS[1], tonumber(ARGV[2]), cjson.encode(state))
+        local startedAt = tonumber(ARGV[2])
+        local noteTtl = tonumber(ARGV[4])
+        local note = redis.call('GET', KEYS[2])
+        local noteLeft = redis.call('PTTL', KEYS[2])
+        local time = redis.call('TIME')
+        local now = tonumber(time[1]) * 1000 + math.floor(tonumber(time[2]) / 1000)
+        if note and (not startedAt or now - (noteTtl - noteLeft) >= startedAt) then
+          state.isPrivate = string.sub(note, 1, 1) == '1'
+          state.privateVersionMs = tonumber(string.sub(note, 3)) or state.privateVersionMs
+        elseif startedAt and now - startedAt >= noteTtl and not state.isPrivate then
+          return -- The note of a lock may have expired since: a public answer proves nothing.
+        end
+        redis.call('SETEX', KEYS[1], tonumber(ARGV[3]), cjson.encode(state))
       `,
     });
     this.commandDefined = true;
@@ -91,13 +152,13 @@ export class RoomStateRepository {
     await this.redis.setex(key, this.TTL, JSON.stringify(state));
   }
 
-  async get(roomId: string): Promise<RoomState | null> {
+  async get(roomId: string): Promise<StoredRoomState | null> {
     const key = `${this.PREFIX}${roomId}`;
     const data = await this.redis.get(key);
     if (!data) {
       return null;
     }
-    const state = JSON.parse(data) as RoomState;
+    const state = JSON.parse(data) as StoredRoomState;
     // legacy state keys written before `mode` existed default to
     // interactive so the controller has a defined starting point.
     state.mode ??= "interactive";
@@ -179,15 +240,56 @@ export class RoomStateRepository {
     return result as RoomMode | null;
   }
 
-  async setPrivate(roomId: string, isPrivate: boolean): Promise<void> {
-    const key = `${this.PREFIX}${roomId}`;
+  /**
+   * False = not stored: a newer lock or unlock is, or this unlock may be outdated.
+   * `versionMs` null = the event had no time.
+   */
+  async setPrivate(
+    roomId: string,
+    isPrivate: boolean,
+    versionMs: number | null = null,
+    isRetry = false,
+  ): Promise<boolean> {
     this.ensureCommand();
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    await (this.redis as any).setRoomPrivate(
-      key,
+    const result = await (this.redis as any).setRoomPrivate(
+      `${this.PREFIX}${roomId}`,
+      `${this.LOCK_NOTE_PREFIX}${roomId}`,
+      ROOM_UPDATED_VERSION_KEY(roomId),
       isPrivate ? "1" : "0",
+      versionMs === null ? "" : versionMs.toString(),
+      isRetry ? "1" : "0",
       this.TTL.toString(),
+      LOCK_NOTE_TTL_MS.toString(),
+      VERSION_TTL_SECONDS.toString(),
+    );
+
+    return result !== 0;
+  }
+
+  /** The clock of the Redis that holds the notes; a box's own clock can differ from it. */
+  async clockMs(): Promise<number> {
+    const [seconds, micros] = await this.redis.time();
+    return Number(seconds) * 1000 + Math.floor(Number(micros) / 1000);
+  }
+
+  /** `lookupStartedAtMs` is `clockMs()` from before Laravel was asked; null = unknown. */
+  async setPrivateFromLookup(
+    roomId: string,
+    isPrivate: boolean,
+    lookupStartedAtMs: number | null,
+  ): Promise<void> {
+    this.ensureCommand();
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    await (this.redis as any).setRoomPrivateFromLookup(
+      `${this.PREFIX}${roomId}`,
+      `${this.LOCK_NOTE_PREFIX}${roomId}`,
+      isPrivate ? "1" : "0",
+      lookupStartedAtMs === null ? "" : lookupStartedAtMs.toString(),
+      this.TTL.toString(),
+      LOCK_NOTE_TTL_MS.toString(),
     );
   }
 

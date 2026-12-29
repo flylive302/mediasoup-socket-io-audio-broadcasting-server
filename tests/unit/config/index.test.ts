@@ -638,6 +638,35 @@ describe("LIVESTREAM_AWAY_TIMEOUT_MS (a Host who stays away)", () => {
   });
 });
 
+describe("LIVESTREAM_HLS_LOCK_RECHECK_MS", () => {
+  const original = { ...process.env };
+
+  beforeEach(() => {
+    process.env = { ...REQUIRED_ENV } as NodeJS.ProcessEnv;
+    vi.resetModules();
+  });
+
+  afterEach(() => {
+    process.env = { ...original };
+    vi.resetModules();
+  });
+
+  it.each([
+    [undefined, 30_000],
+    ["", 30_000],
+    ["5000", 5_000],
+  ])("%s: %i ms", async (value, expected) => {
+    if (value !== undefined) process.env.LIVESTREAM_HLS_LOCK_RECHECK_MS = value;
+    const { config } = await import("@src/config/index.js");
+    expect(config.LIVESTREAM_HLS_LOCK_RECHECK_MS).toBe(expected);
+  });
+
+  it.each(["0", "999", "2147483648"])("refuses %s, a timer that would never rest", async (value) => {
+    process.env.LIVESTREAM_HLS_LOCK_RECHECK_MS = value;
+    await expect(import("@src/config/index.js")).rejects.toThrow();
+  });
+});
+
 describe("LIVESTREAM_HLS_ENABLED and LIVESTREAM_WEBRTC_VIEWER_LIMIT", () => {
   const original = { ...process.env };
   const R2 = {

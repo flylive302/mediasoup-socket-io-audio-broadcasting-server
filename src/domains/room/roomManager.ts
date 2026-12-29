@@ -34,15 +34,20 @@ import {
   LivestreamHostAway,
 } from "@src/domains/livestream-video/livestream-host-away.js";
 import type { LivestreamHlsController } from "@src/domains/livestream-video/hls/index.js";
+import type { LockChange } from "@src/domains/livestream-video/hls/stored-lock.js";
 import { retryAsync } from "@src/shared/retry.js";
 
-type ResolvedRoomFacts = Omit<RoomFacts, "ownerId"> & { ownerId: string | null };
+type ResolvedRoomFacts = Omit<RoomFacts, "ownerId"> & {
+  ownerId: string | null;
+  lookupStartedAtMs: number | null;
+};
 
 // No Laravel answer: serve an Audio Room and leave a stored private flag alone.
 const UNKNOWN_ROOM_FACTS: Readonly<ResolvedRoomFacts> = {
   kind: "audio",
   ownerId: null,
   isPrivate: null,
+  lookupStartedAtMs: null,
 };
 
 interface RoomMovingAway {
@@ -208,8 +213,9 @@ export class RoomManager {
   }
 
   /** The Room was locked or unlocked. EventRouter tells every box; only the one with the Room acts. */
-  onRoomPrivateChanged(roomId: string, isPrivate: boolean): void {
-    if (this.rooms.has(roomId)) this.livestreamHls?.onPrivateChanged(roomId, isPrivate);
+  onRoomPrivateChanged({ roomId, isPrivate, versionMs }: LockChange): void {
+    if (this.rooms.get(roomId)?.kind !== "livestream") return;
+    this.livestreamHls?.onPrivateChanged(roomId, isPrivate, versionMs);
   }
 
   /**
@@ -642,11 +648,16 @@ export class RoomManager {
           lastActivityAt: Date.now(),
           ...(facts.isPrivate !== null && { isPrivate: facts.isPrivate }),
         });
-      } else if (facts.isPrivate !== null) {
+      } else if (facts.kind !== "livestream" && facts.isPrivate !== null) {
         // A failure here must not tear down a Room that is already live.
         await this.stateRepo
           .setPrivate(roomId, facts.isPrivate)
           .catch((err) => reactError(err, { roomId }, "Failed to refresh the Room's private flag"));
+      }
+      if (facts.kind === "livestream" && facts.isPrivate !== null) {
+        // Not awaited: its retries must not hold up the Room. A join after a failed first try can
+        // read the older flag; the HLS tier's recheck corrects that once a retry has stored it.
+        void this.storeLookedUpPrivate(roomId, facts.isPrivate, facts.lookupStartedAtMs);
       }
 
       // 4. Notify Laravel Live (including hosting info for cross-region cascade)
@@ -703,6 +714,27 @@ export class RoomManager {
     return cluster;
   }
 
+  private async readLookupStart(roomId: string): Promise<number | null> {
+    try {
+      return await this.stateRepo.clockMs();
+    } catch (err) {
+      // Never costs the Room. With no start, any noted lock or unlock counts as newer than the answer.
+      reactError(err, { roomId }, "Failed to read the Redis time before the Room lookup");
+      return null;
+    }
+  }
+
+  /** A Room locked since the lookup began stays locked. Never costs the Room. */
+  private async storeLookedUpPrivate(
+    roomId: string,
+    isPrivate: boolean,
+    lookupStartedAtMs: number | null,
+  ): Promise<void> {
+    await retryAsync(() =>
+      this.stateRepo.setPrivateFromLookup(roomId, isPrivate, lookupStartedAtMs),
+    ).catch((err) => reactError(err, { roomId }, "Failed to store the Room's looked-up private flag"));
+  }
+
   // Flag off: no Laravel call at all, so an Audio Room is created exactly as
   // before. Flag on: a failed lookup degrades to an Audio Room, never fails
   // room creation.
@@ -710,10 +742,11 @@ export class RoomManager {
     if (!config.LIVESTREAM_VIDEO_ENABLED) {
       return UNKNOWN_ROOM_FACTS;
     }
+    const lookupStartedAtMs = await this.readLookupStart(roomId);
     try {
       const facts = await fetchRoomFacts(roomId, this.laravelClient);
       primeRoomOwner(roomId, facts.ownerId);
-      return facts;
+      return { ...facts, lookupStartedAtMs };
     } catch (err) {
       try {
         logger.warn(
